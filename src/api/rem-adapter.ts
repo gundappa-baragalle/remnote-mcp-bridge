@@ -145,7 +145,9 @@ export interface UpdateTagsParams {
 }
 
 export type SetPropertyValue =
-  { kind: 'text'; text: string } | { kind: 'rem_reference'; remId: string } | { kind: 'clear' };
+  | { kind: 'text'; text: string }
+  | { kind: 'rem_reference'; remId: string; aliasId?: string }
+  | { kind: 'clear' };
 
 export interface SetPropertyParams {
   remId: string;
@@ -2512,6 +2514,20 @@ export class RemAdapter {
     return propertyRem;
   }
 
+  private async requireAliasOfRem(rem: PluginRem, aliasId: string): Promise<void> {
+    const aliasRems = await rem.getAliases();
+    if (!aliasRems.some((aliasRem) => aliasRem._id === aliasId)) {
+      throw new Error(`Alias ${aliasId} is not an alias of rem ${rem._id}`);
+    }
+  }
+
+  private createAliasReferenceRichText(remId: string, aliasId: string): RichTextInterface {
+    // Mirrors the stored shape RemNote uses for alias references
+    // (RichTextElementRemInterface with _id = primary Rem, aliasId = alias Rem).
+    // The SDK rich-text builder has no alias form, so construct it directly.
+    return ['', { i: 'q', _id: remId, aliasId, pin: false }, ''] as unknown as RichTextInterface;
+  }
+
   private async normalizeSetPropertyValue(
     value: unknown
   ): Promise<{ kind: SetPropertyValue['kind']; richText: RichTextInterface | undefined }> {
@@ -2536,6 +2552,14 @@ export class RemAdapter {
         const targetRem = await this.plugin.rem.findOne(targetRemId);
         if (!targetRem) {
           throw new Error(`Reference note not found: ${targetRemId}`);
+        }
+        if (valueRecord.aliasId !== undefined) {
+          const aliasId = this.requireNonEmptyString(valueRecord.aliasId, 'value.aliasId');
+          await this.requireAliasOfRem(targetRem, aliasId);
+          return {
+            kind: 'rem_reference',
+            richText: this.createAliasReferenceRichText(targetRemId, aliasId),
+          };
         }
         return {
           kind: 'rem_reference',

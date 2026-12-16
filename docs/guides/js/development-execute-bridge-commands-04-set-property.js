@@ -11,3 +11,7 @@ await runAndLog('set_property', {
   propertyRemId: 'REPLACE_WITH_PROPERTY_REM_ID',
   value: { kind: 'rem_reference', remId: 'REPLACE_WITH_OPTION_OR_REFERENCE_REM_ID' },
 });
+
+// Optional: reference a specific alias of the referenced Rem by also passing
+// its alias Rem ID (verified against the referenced Rem's aliases):
+// value: { kind: 'rem_reference', remId: 'REPLACE_WITH_PRIMARY_REM_ID', aliasId: 'REPLACE_WITH_ALIAS_REM_ID' }

@@ -11,6 +11,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Add real RemNote alias writes to `create_note` and `update_note`, with whitespace normalization, exact additive and
   removal operations, idempotency, Unicode preservation, and protection against ambiguous or contradictory requests.
+- Add optional `aliasId` to `set_property` `rem_reference` values so a property can reference a specific alias of
+  a Rem (stored as an alias reference element); the alias is verified against the referenced Rem's aliases.
 
 ### Changed
 

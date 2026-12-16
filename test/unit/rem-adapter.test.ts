@@ -3182,6 +3182,69 @@ describe('RemAdapter', () => {
       ]);
     });
 
+    it('should set a Rem reference property value with an alias reference', async () => {
+      const note = plugin.addTestRem('alias_reference_property_note_id', 'Tagged note');
+      const { tagRem, propertyRem } = addTagWithProperty(
+        'alias_reference_property_tag_id',
+        'alias_reference_property_id'
+      );
+      propertyRem.setPropertyTypeMock('single_select');
+      await propertyRem.setParent(tagRem as never);
+      const target = plugin.addTestRem('alias_reference_target_id', 'Target');
+      target.setAliasesMock([['Target Alias']]);
+      const aliasRems = await target.getAliases();
+
+      const result = await adapter.setProperty({
+        remId: 'alias_reference_property_note_id',
+        tagRemId: 'alias_reference_property_tag_id',
+        propertyRemId: 'alias_reference_property_id',
+        value: {
+          kind: 'rem_reference',
+          remId: 'alias_reference_target_id',
+          aliasId: aliasRems[0]._id,
+        },
+      });
+
+      expect(result.valueKind).toBe('rem_reference');
+      expect(await note.getTagPropertyValue('alias_reference_property_id')).toEqual([
+        '',
+        {
+          i: 'q',
+          _id: 'alias_reference_target_id',
+          aliasId: 'alias_reference_target_id_alias_0',
+          pin: false,
+        },
+        '',
+      ]);
+    });
+
+    it('should reject a Rem reference alias that does not belong to the referenced Rem', async () => {
+      plugin.addTestRem('alias_mismatch_property_note_id', 'Tagged note');
+      const { tagRem, propertyRem } = addTagWithProperty(
+        'alias_mismatch_property_tag_id',
+        'alias_mismatch_property_id'
+      );
+      await propertyRem.setParent(tagRem as never);
+      plugin.addTestRem('alias_mismatch_target_id', 'Target');
+      const other = plugin.addTestRem('alias_mismatch_other_id', 'Other');
+      other.setAliasesMock([['Other Alias']]);
+
+      await expect(
+        adapter.setProperty({
+          remId: 'alias_mismatch_property_note_id',
+          tagRemId: 'alias_mismatch_property_tag_id',
+          propertyRemId: 'alias_mismatch_property_id',
+          value: {
+            kind: 'rem_reference',
+            remId: 'alias_mismatch_target_id',
+            aliasId: 'alias_mismatch_other_id_alias_0',
+          },
+        })
+      ).rejects.toThrow(
+        'Alias alias_mismatch_other_id_alias_0 is not an alias of rem alias_mismatch_target_id'
+      );
+    });
+
     it('should clear a property value', async () => {
       const note = plugin.addTestRem('clear_property_note_id', 'Tagged note');
       const { tagRem, propertyRem } = addTagWithProperty(
