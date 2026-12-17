@@ -13,6 +13,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
   removal operations, idempotency, Unicode preservation, and protection against ambiguous or contradictory requests.
 - Add optional `aliasId` to `set_property` `rem_reference` values so a property can reference a specific alias of
   a Rem (stored as an alias reference element); the alias is verified against the referenced Rem's aliases.
+- Add optional `highlight` to `update_note` to apply or remove text highlighting (palette ID or `null`) on the
+  Rem's text/backText elements without changing its content.
 
 ### Changed
 
@@ -25,6 +27,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Fix `replace_children` so destructive child replacement preserves parent aliases, properties, tags, document status,
   title, and Rem ID.
+- Fail loudly from `update_note` alias removal when RemNote keeps the alias linked after `remove()` (observed with
+  live SDK alias Rems), instead of reporting a removal that did not happen.
 
 ### Removed
 

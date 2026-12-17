@@ -149,6 +149,29 @@ describe('Bridge runtime', () => {
     expect((await createdRem!.getAliases()).map((alias) => alias.text)).toEqual([
       ['Updated Alias'],
     ]);
+
+    const highlightResultPromise = new Promise<DevToolsResultDetail>((resolve) => {
+      window.addEventListener(
+        DEVTOOLS_RESULT_EVENT,
+        (event) => resolve((event as CustomEvent<DevToolsResultDetail>).detail),
+        { once: true }
+      );
+    });
+    window.dispatchEvent(
+      new CustomEvent(DEVTOOLS_EXECUTE_EVENT, {
+        detail: {
+          id: 'devtools-update-highlight',
+          action: 'update_note',
+          payload: {
+            remId: createdRem!._id,
+            highlight: 3,
+          },
+        },
+      })
+    );
+
+    expect((await highlightResultPromise).ok).toBe(true);
+    expect(createdRem!.text).toEqual([{ i: 'm', text: 'Background runtime note', h: 3 }]);
   });
 
   it('handles read_table action via devtools request', async () => {

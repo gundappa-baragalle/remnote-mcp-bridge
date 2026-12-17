@@ -2361,6 +2361,41 @@ describe('RemAdapter', () => {
       expect((await rem.getAliases()).map((alias) => alias.text)).toEqual([['Added Alias']]);
     });
 
+    it('should fail loudly when RemNote does not unlink a removed alias', async () => {
+      const rem = plugin.addTestRem('alias_remove_unlink_failure', 'Primary Title');
+      rem.setAliasesMock([['Stuck Alias']]);
+      const [aliasRem] = await rem.getAliases();
+      vi.spyOn(aliasRem, 'remove').mockResolvedValue(undefined);
+
+      await expect(
+        adapter.updateNote({
+          remId: 'alias_remove_unlink_failure',
+          removeAliases: ['Stuck Alias'],
+        })
+      ).rejects.toThrow('Failed to remove alias(es): Stuck Alias');
+    });
+
+    it('should apply highlight to text and backText without changing content', async () => {
+      const rem = plugin.addTestRem('alias_highlight_apply', 'Plain Title');
+      rem.backText = ['Back detail'];
+
+      await adapter.updateNote({ remId: 'alias_highlight_apply', highlight: 3 });
+
+      expect(rem.text).toEqual([{ i: 'm', text: 'Plain Title', h: 3 }]);
+      expect(rem.backText).toEqual([{ i: 'm', text: 'Back detail', h: 3 }]);
+    });
+
+    it('should remove highlight when highlight is null', async () => {
+      const rem = plugin.addTestRem('alias_highlight_clear', 'Plain Title');
+      rem.text = [{ i: 'm', text: 'Plain Title', h: 3 }];
+      rem.backText = [{ i: 'm', text: 'Back detail', h: 3 }];
+
+      await adapter.updateNote({ remId: 'alias_highlight_clear', highlight: null });
+
+      expect(rem.text).toEqual([{ i: 'm', text: 'Plain Title' }]);
+      expect(rem.backText).toEqual([{ i: 'm', text: 'Back detail' }]);
+    });
+
     it('should reject overlapping normalized alias additions and removals', async () => {
       plugin.addTestRem('alias_overlap', 'Primary Title');
 
@@ -2407,7 +2442,7 @@ describe('RemAdapter', () => {
         adapter.updateNote({
           remId: 'update_missing_title_test',
         } as Parameters<typeof adapter.updateNote>[0])
-      ).rejects.toThrow('update_note requires title, addAliases, or removeAliases');
+      ).rejects.toThrow('update_note requires title, addAliases, removeAliases, or highlight');
     });
   });
 

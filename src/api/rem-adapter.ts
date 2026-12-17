@@ -115,6 +115,7 @@ export interface UpdateNoteParams {
   title?: string;
   addAliases?: string[];
   removeAliases?: string[];
+  highlight?: string | number | null;
 }
 
 export interface SetDocumentStatusParams {
@@ -2514,6 +2515,30 @@ export class RemAdapter {
     return propertyRem;
   }
 
+  private withHighlight(
+    richText: RichTextInterface,
+    highlight: string | number | null
+  ): RichTextInterface {
+    // RemNote markdown has no highlight syntax (== is card-delimiter syntax),
+    // so set/remove the stored highlight field (h) on text elements directly.
+    // Reference and other non-text elements are left untouched.
+    return richText.map((element) => {
+      if (typeof element === 'string') {
+        return highlight === null ? element : { i: 'm', text: element, h: highlight };
+      }
+      if (element && typeof element === 'object' && (element as { i?: unknown }).i === 'm') {
+        const next = { ...(element as unknown as Record<string, unknown>) };
+        if (highlight === null) {
+          delete next.h;
+        } else {
+          next.h = highlight;
+        }
+        return next;
+      }
+      return element;
+    }) as RichTextInterface;
+  }
+
   private async requireAliasOfRem(rem: PluginRem, aliasId: string): Promise<void> {
     const aliasRems = await rem.getAliases();
     if (!aliasRems.some((aliasRem) => aliasRem._id === aliasId)) {
@@ -3428,8 +3453,13 @@ export class RemAdapter {
     const removeAliases = this.parseAliases(params.removeAliases, 'removeAliases');
     this.rejectOverlappingAliasChanges(addAliases, removeAliases);
 
-    if (title === undefined && addAliases.length === 0 && removeAliases.length === 0) {
-      throw new Error('update_note requires title, addAliases, or removeAliases');
+    if (
+      title === undefined &&
+      addAliases.length === 0 &&
+      removeAliases.length === 0 &&
+      params.highlight === undefined
+    ) {
+      throw new Error('update_note requires title, addAliases, removeAliases, or highlight');
     }
 
     const rem = await this.plugin.rem.findOne(remId);
@@ -3450,7 +3480,36 @@ export class RemAdapter {
         await rem.setText(richText);
       }
       await this.updateAliasesOnRem(rem, addAliases, removeAliases, primaryTitle);
+      if (params.highlight !== undefined) {
+        const frontRichText = richText ?? rem.text;
+        if (frontRichText) {
+          await rem.setText(this.withHighlight(frontRichText, params.highlight));
+        }
+        if (rem.backText) {
+          await rem.setBackText(this.withHighlight(rem.backText, params.highlight));
+        }
+      }
     });
+
+    if (removeAliases.length > 0) {
+      // Some live RemNote builds do not unlink an alias when its Rem is
+      // removed via the SDK, even though remove() resolves successfully.
+      // Verify after the transaction commits (re-reading aliases inside
+      // the transaction can hang live) and fail loudly instead of
+      // reporting a removal that did not happen. Additions made in the
+      // same call stay committed; only the failed removals are reported.
+      const remainingAliasRems = await rem.getAliases();
+      const remainingNormalized = new Set<string>();
+      for (const aliasRem of remainingAliasRems) {
+        remainingNormalized.add(this.normalizeAliasText(await this.extractText(aliasRem.text)));
+      }
+      const stillPresent = removeAliases.filter((alias) => remainingNormalized.has(alias));
+      if (stillPresent.length > 0) {
+        throw new Error(
+          `Failed to remove alias(es): ${stillPresent.join(', ')} (alias still linked in RemNote after removal)`
+        );
+      }
+    }
 
     return { titles: [primaryTitle], remIds: [remId] };
   }

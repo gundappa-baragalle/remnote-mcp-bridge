@@ -420,6 +420,7 @@ class BridgeRuntimeController implements BridgeRuntime {
           title: payload.title as string | undefined,
           addAliases: payload.addAliases as string[] | undefined,
           removeAliases: payload.removeAliases as string[] | undefined,
+          highlight: payload.highlight as string | number | null | undefined,
         });
         this.stats = { ...this.stats, updated: this.stats.updated + 1 };
         this.addHistoryEntry('update', result.titles || ['Note updated'], result.remIds);
