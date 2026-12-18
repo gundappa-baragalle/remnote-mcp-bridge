@@ -33,8 +33,11 @@ discontinued; maintained CLI code lives in `remnote-mcp-server/src/remnote-cli/`
 - `get_media_locator` (capability-gated RemNote-managed image token resolution)
 - `list_children`
 - `move_note`
+- `delete_note` (guarded by the separate `acceptDeleteOperation` setting, default off; dry-run by default with
+  `expectedTitle`/`expectedDescendantCount` confirmation; permanent, no trash)
 - `update_note`
 - `set_document_status`
+- `set_rem_features` (Extra Card Detail/Todo/Code powerups, quote/list-item flags, applied template)
 - `insert_children`
 - `replace_children`
 - `update_tags`
@@ -42,6 +45,10 @@ discontinued; maintained CLI code lives in `remnote-mcp-server/src/remnote-cli/`
 - `append_journal`
 - `read_table`
 - `get_status`
+
+Bridge actions are dispatched FIFO-serialized in the runtime (`get_status` exempt) so concurrent consumers cannot
+interleave SDK mutations. Markdown tree creation converts `/extra` child lines to Extra Card Detail powerups and
+`/hint` child lines under a card to card-hint metadata; full views expose hints, controlled features, and raw rich text.
 
 ### Compatibility and Version Signaling
 
