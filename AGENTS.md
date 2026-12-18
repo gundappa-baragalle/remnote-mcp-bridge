@@ -35,9 +35,16 @@ discontinued; maintained CLI code lives in `remnote-mcp-server/src/remnote-cli/`
 - `move_note`
 - `delete_note` (guarded by the separate `acceptDeleteOperation` setting, default off; dry-run by default with
   `expectedTitle`/`expectedDescendantCount` confirmation; permanent, no trash)
-- `update_note`
+- `update_note` (title/aliases/highlight, typed `richText`/`richTextBack` tokens, `mergeFromRemId`)
 - `set_document_status`
 - `set_rem_features` (Extra Card Detail/Todo/Code powerups, quote/list-item flags, applied template)
+- `create_table`, `create_table_row` (Advanced Table + tagged rows with validated property values)
+- `manage_portal` (create/add/remove/read without reparenting; read works without writes)
+- `create_link_rem` (http(s) external link Rem with optional Title powerup text)
+- `query_cards` (read-only flashcard inspection: cards, history, study states, marks, cursor paging)
+- `set_rich_text` (validated raw text elements; refuses Rems holding flashcard data)
+- `set_image_size` (image display size on a field or widths for descendants), `set_font_size` (H1–H3/null),
+  `add_source` (attach an existing Rem as source)
 - `insert_children`
 - `replace_children`
 - `update_tags`
@@ -48,7 +55,8 @@ discontinued; maintained CLI code lives in `remnote-mcp-server/src/remnote-cli/`
 
 Bridge actions are dispatched FIFO-serialized in the runtime (`get_status` exempt) so concurrent consumers cannot
 interleave SDK mutations. Markdown tree creation converts `/extra` child lines to Extra Card Detail powerups and
-`/hint` child lines under a card to card-hint metadata; full views expose hints, controlled features, and raw rich text.
+`/hint` child lines under a card to card-hint metadata, preserves literal `→` arrows via placeholders, and full views
+expose hints, controlled features, and raw rich text.
 
 ### Compatibility and Version Signaling
 

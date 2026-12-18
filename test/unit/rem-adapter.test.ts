@@ -2916,6 +2916,33 @@ describe('RemAdapter', () => {
       expect(full.title).toBe('Question');
     });
 
+    it('should preserve literal arrows in markdown content instead of creating card delimiters', async () => {
+      const parent = plugin.addTestRem('arrow_parent', 'Parent');
+
+      const result = await adapter.insertChildren({
+        parentRemId: 'arrow_parent',
+        content: 'Water cycle: evaporation → condensation → precipitation',
+        position: 'last',
+      });
+
+      expect(result.remIds).toHaveLength(1);
+      const [child] = await parent.getChildrenRem();
+      const read = await adapter.readNote({
+        remId: child._id,
+        view: 'full',
+        contentMode: 'none',
+      });
+
+      expect(read.title).toBe('Water cycle: evaporation → condensation → precipitation');
+      expect(read.headline).toBe('Water cycle: evaporation → condensation → precipitation');
+      expect(read.rawBackText).toEqual([]);
+      expect(
+        (read.rawText as unknown[]).some(
+          (el) => el && typeof el === 'object' && (el as { i?: string }).i === 's'
+        )
+      ).toBe(false);
+    });
+
     it('should insert children as first children without recreating existing children', async () => {
       const parent = plugin.addTestRem('insert_first_test', 'Parent');
       const oldChild = plugin.addTestRem('old_child_first', 'Old line');
@@ -3358,6 +3385,25 @@ describe('RemAdapter', () => {
       expect(await testRem.hasPowerup('x')).toBe(false);
     });
 
+    it('should tolerate unresolved built-in powerup codes when routing powerup tags', async () => {
+      plugin.addTestPowerupRem('x', 'powerup_extra_detail_id', 'Extra Card Detail');
+      const testRem = plugin.addTestRem('powerup_tag_lookup_test', 'Card line');
+      const originalImpl = plugin.powerup.getPowerupByCode.getMockImplementation();
+      plugin.powerup.getPowerupByCode.mockImplementation(async (code: string) => {
+        if (code === 'g') {
+          throw new Error('Cannot find powerup id');
+        }
+        return originalImpl ? originalImpl(code) : null;
+      });
+
+      await adapter.updateTags({
+        remId: 'powerup_tag_lookup_test',
+        addTagRemIds: ['powerup_extra_detail_id'],
+      });
+
+      expect(await testRem.hasPowerup('x')).toBe(true);
+    });
+
     it('should throw for custom powerup tags instead of silently failing', async () => {
       const customPowerup = plugin.addTestRem('custom_powerup_id', 'Custom Powerup');
       customPowerup.setIsPowerupMock(true);
@@ -3756,6 +3802,684 @@ describe('RemAdapter', () => {
     });
   });
 
+  describe('createTable and createTableRow', () => {
+    it('should create a table with tag, table Rem, and property columns', async () => {
+      const parent = plugin.addTestRem('table_create_parent', 'Parent');
+      const result = await adapter.createTable({
+        title: 'Projects',
+        parentRemId: 'table_create_parent',
+        columns: [
+          { name: 'Status', type: 'text' },
+          { name: 'Score', type: 'number' },
+        ],
+      });
+
+      expect(result.title).toBe('Projects');
+      expect(result.columns).toHaveLength(2);
+      expect(result.columns[0]).toMatchObject({
+        name: 'Status',
+        requestedType: 'text',
+        typeApplied: true,
+      });
+      expect(result.columns[1]).toMatchObject({
+        name: 'Score',
+        requestedType: 'number',
+        typeApplied: false,
+      });
+      const tableRem = await plugin.rem.findOne(result.tableRemId);
+      const portalRem = await plugin.rem.findOne(result.tablePortalRemId!);
+      expect(tableRem).toBeTruthy();
+      expect(tableRem!.text).toEqual(['Projects']);
+      expect(portalRem).toBeTruthy();
+      expect(await portalRem!.isTable()).toBe(true);
+      expect((await parent.getChildrenRem()).map((child) => child._id)).toEqual(
+        expect.arrayContaining([result.tableRemId, result.tablePortalRemId!])
+      );
+      const property = await plugin.rem.findOne(result.columns[0].propertyId);
+      expect(await property!.isProperty()).toBe(true);
+    });
+
+    it('should reject createTable without columns or with a missing parent', async () => {
+      await expect(adapter.createTable({ title: 'T', columns: [] })).rejects.toThrow(
+        'columns must contain at least one property definition'
+      );
+      await expect(
+        adapter.createTable({
+          title: 'T',
+          columns: [{ name: 'A' }],
+          parentRemId: 'missing_table_parent',
+        })
+      ).rejects.toThrow('Parent note not found: missing_table_parent');
+    });
+
+    it('should reject createTable when writes are disabled', async () => {
+      adapter.updateSettings({ acceptWriteOperations: false });
+
+      await expect(adapter.createTable({ title: 'T', columns: [{ name: 'A' }] })).rejects.toThrow(
+        'Write operations are disabled in Automation Bridge settings'
+      );
+    });
+
+    it('should create a table row with initial property values and validate property IDs', async () => {
+      const table = await plugin.rem.createTable();
+      await table.setText(['Rows']);
+      const property = await plugin.rem.createRem();
+      await property.setText(['Status']);
+      await property.setIsProperty(true);
+      await property.setParent(table);
+
+      const result = await adapter.createTableRow({
+        tableRemId: table._id,
+        title: 'Row One',
+        values: { [property._id]: { kind: 'text', text: 'Active' } },
+      });
+      const row = await plugin.rem.findOne(result.remId);
+
+      expect(row!.getTags()).toContain(table._id);
+      expect(await row!.getTagPropertyValue(property._id)).toEqual(['Active']);
+      expect(result.propertyIds).toEqual([property._id]);
+
+      await expect(
+        adapter.createTableRow({
+          tableRemId: table._id,
+          title: 'Row Two',
+          values: { bogus_property: { kind: 'text', text: 'x' } },
+        })
+      ).rejects.toThrow(`Property bogus_property is not a property child of table ${table._id}`);
+    });
+
+    it('should reject creating a row for a non-table Rem without properties', async () => {
+      plugin.addTestRem('not_a_table_rem', 'Plain');
+
+      await expect(
+        adapter.createTableRow({ tableRemId: 'not_a_table_rem', title: 'Row' })
+      ).rejects.toThrow('Table not found: not_a_table_rem');
+    });
+  });
+
+  describe('managePortal', () => {
+    it('should create, add, read, and remove portal inclusions without reparenting', async () => {
+      const parent = plugin.addTestRem('portal_parent_test', 'Portal parent');
+      const source = plugin.addTestRem('portal_source_test', 'Source');
+      const created = await adapter.managePortal({
+        operation: 'create',
+        title: 'Portal Title',
+        parentRemId: parent._id,
+      });
+
+      expect(created.portalRemId).toBeTruthy();
+      await adapter.managePortal({
+        operation: 'add',
+        portalRemId: created.portalRemId,
+        remId: source._id,
+      });
+      const read = await adapter.managePortal({
+        operation: 'read',
+        portalRemId: created.portalRemId,
+      });
+      expect(read.includedRems).toEqual([{ remId: source._id, title: 'Source' }]);
+      expect(await source.getParentRem()).toBeUndefined();
+
+      await adapter.managePortal({
+        operation: 'remove',
+        portalRemId: created.portalRemId,
+        remId: source._id,
+      });
+      const afterRemove = await adapter.managePortal({
+        operation: 'read',
+        portalRemId: created.portalRemId,
+      });
+      expect(afterRemove.includedRems).toEqual([]);
+    });
+
+    it('should allow read without writes and reject writes when disabled', async () => {
+      const created = await adapter.managePortal({ operation: 'create', title: 'Gate portal' });
+      adapter.updateSettings({ acceptWriteOperations: false });
+
+      const read = await adapter.managePortal({
+        operation: 'read',
+        portalRemId: created.portalRemId,
+      });
+      expect(read.portalRemId).toBe(created.portalRemId);
+      await expect(adapter.managePortal({ operation: 'create', title: 'Nope' })).rejects.toThrow(
+        'Write operations are disabled in Automation Bridge settings'
+      );
+    });
+
+    it('should reject non-portal targets and invalid operations', async () => {
+      const plain = plugin.addTestRem('portal_plain_target', 'Plain Rem');
+
+      await expect(
+        adapter.managePortal({ operation: 'read', portalRemId: plain._id })
+      ).rejects.toThrow(`Portal not found: ${plain._id}`);
+      await expect(adapter.managePortal({ operation: 'bogus' as never })).rejects.toThrow(
+        'operation must be one of create, add, remove, read'
+      );
+    });
+  });
+
+  describe('createLinkRem', () => {
+    it('should create an external link Rem with title under a parent', async () => {
+      const parent = plugin.addTestRem('link_test_parent', 'Links');
+      const result = await adapter.createLinkRem({
+        url: 'https://example.com/resource',
+        title: 'Example Resource',
+        parentRemId: parent._id,
+      });
+
+      expect(result.url).toBe('https://example.com/resource');
+      expect(result.title).toBe('Example Resource');
+      expect(plugin.rem.createLinkRem).toHaveBeenCalledWith('https://example.com/resource', false);
+      const created = await plugin.rem.findOne(result.remId);
+      expect(created).toBeTruthy();
+      expect((await parent.getChildrenRem()).map((child) => child._id)).toContain(result.remId);
+    });
+
+    it('should reject non-http URLs and missing parents before creating a Rem', async () => {
+      const callsBefore = plugin.rem.createLinkRem.mock.calls.length;
+
+      await expect(adapter.createLinkRem({ url: 'file:///tmp/secret.txt' })).rejects.toThrow(
+        'valid http(s) URL'
+      );
+      await expect(adapter.createLinkRem({ url: 'not a url' })).rejects.toThrow(
+        'valid http(s) URL'
+      );
+      expect(plugin.rem.createLinkRem).toHaveBeenCalledTimes(callsBefore);
+
+      await expect(
+        adapter.createLinkRem({ url: 'https://example.com', parentRemId: 'missing_link_parent' })
+      ).rejects.toThrow('Parent note not found: missing_link_parent');
+    });
+  });
+
+  describe('updateNote rich text tokens and merge', () => {
+    it('should build rich text from text, rem, image, link, and code tokens', async () => {
+      plugin.addTestRem('token_target_rem', 'Target');
+      const rem = plugin.addTestRem('token_rem', 'Old');
+
+      const result = await adapter.updateNote({
+        remId: 'token_rem',
+        richText: [
+          { type: 'text', value: 'See ' },
+          { type: 'rem', remId: 'token_target_rem' },
+          { type: 'image', url: 'https://example.com/image.png', width: 320 },
+          { type: 'link', value: 'Docs', url: 'https://example.com/docs' },
+          { type: 'code', value: 'print(1)', language: 'python' },
+        ],
+        richTextBack: [{ type: 'text', value: 'Answer' }],
+      });
+
+      expect(result.remIds).toEqual(['token_rem']);
+      expect(rem.text).toEqual([
+        'See ',
+        expect.objectContaining({ i: 'q', _id: 'token_target_rem' }),
+        expect.objectContaining({ i: 'i', url: 'https://example.com/image.png', width: 320 }),
+        expect.objectContaining({ text: 'Docs', qId: 'https://example.com/docs' }),
+        expect.objectContaining({ text: 'print(1)', language: 'python' }),
+      ]);
+      expect(rem.backText).toEqual(['Answer']);
+    });
+
+    it('should reject combining title and richText, invalid tokens, and non-http URLs', async () => {
+      plugin.addTestRem('token_reject_rem', 'Note');
+
+      await expect(
+        adapter.updateNote({
+          remId: 'token_reject_rem',
+          title: 'T',
+          richText: [{ type: 'text', value: 'x' }],
+        })
+      ).rejects.toThrow('richText and title cannot be used together');
+      await expect(adapter.updateNote({ remId: 'token_reject_rem', richText: [] })).rejects.toThrow(
+        'richText must be a non-empty array of rich text tokens'
+      );
+      await expect(
+        adapter.updateNote({
+          remId: 'token_reject_rem',
+          richText: [{ type: 'bogus' as never, value: 'x' }],
+        })
+      ).rejects.toThrow('Unsupported rich text token type: bogus');
+      await expect(
+        adapter.updateNote({
+          remId: 'token_reject_rem',
+          richText: [{ type: 'image', url: 'file:///tmp/x.png' }],
+        })
+      ).rejects.toThrow('valid http(s) URL');
+      await expect(
+        adapter.updateNote({
+          remId: 'token_reject_rem',
+          richText: [{ type: 'rem', remId: 'missing_token_target' }],
+        })
+      ).rejects.toThrow('Reference note not found: missing_token_target');
+    });
+
+    it('should merge another Rem into the target and reject invalid merge sources', async () => {
+      const target = plugin.addTestRem('merge_target', 'Target');
+      plugin.addTestRem('merge_source', 'Source');
+
+      await adapter.updateNote({ remId: 'merge_target', mergeFromRemId: 'merge_source' });
+      expect(target.getMergedFrom()).toEqual(['merge_source']);
+
+      await expect(
+        adapter.updateNote({ remId: 'merge_target', mergeFromRemId: 'missing_merge_source' })
+      ).rejects.toThrow('mergeFromRemId not found: missing_merge_source');
+      await expect(
+        adapter.updateNote({ remId: 'merge_target', mergeFromRemId: 'merge_target' })
+      ).rejects.toThrow('mergeFromRemId must differ from remId');
+    });
+  });
+
+  describe('setRichText', () => {
+    it('should set multi-line formatted raw rich text on a plain Rem', async () => {
+      const rem = plugin.addTestRem('rich_text_rem', 'Old');
+      const input = [
+        'Line 1\nLine 2 ',
+        { i: 'm' as const, text: 'bold red', b: true, tc: 1 },
+        { i: 'm' as const, text: ' link', url: 'https://example.com' },
+      ];
+
+      const result = await adapter.setRichText({ remId: 'rich_text_rem', richText: input });
+
+      expect(result.elementCount).toBe(3);
+      expect(result.title).toContain('Line 1');
+      expect(rem.text).toEqual(input);
+    });
+
+    it('should refuse Rems holding flashcard data', async () => {
+      const cloze = plugin.addTestRem('rich_text_cloze', '');
+      cloze.text = ['The answer is ', { i: 'm', text: '42', cId: 'c1' }] as unknown as string[];
+      const basic = plugin.addTestRem('rich_text_basic', 'Q');
+      basic.backText = ['A'];
+
+      await expect(
+        adapter.setRichText({ remId: 'rich_text_cloze', richText: ['x'] })
+      ).rejects.toThrow('Refused: rem holds flashcard data');
+      await expect(
+        adapter.setRichText({ remId: 'rich_text_basic', richText: ['x'] })
+      ).rejects.toThrow('Refused: rem holds flashcard data');
+    });
+
+    it('should reject unsupported fields and malformed elements', async () => {
+      plugin.addTestRem('rich_text_validation', 'Note');
+
+      await expect(
+        adapter.setRichText({ remId: 'rich_text_validation', richText: [] })
+      ).rejects.toThrow('richText must be a non-empty array');
+      await expect(
+        adapter.setRichText({
+          remId: 'rich_text_validation',
+          richText: [{ i: 'q', text: 'x' } as never],
+        })
+      ).rejects.toThrow("i must be 'm'");
+      await expect(
+        adapter.setRichText({
+          remId: 'rich_text_validation',
+          richText: [{ i: 'm', text: 'x', cId: 'bad' } as never],
+        })
+      ).rejects.toThrow('unsupported field: cId');
+      await expect(
+        adapter.setRichText({
+          remId: 'rich_text_validation',
+          richText: [{ i: 'm', text: 'x', b: 'yes' } as never],
+        })
+      ).rejects.toThrow('.b must be a boolean');
+    });
+  });
+
+  describe('setImageSize', () => {
+    it('should resize images in a Rem with width and proportional height', async () => {
+      const rem = plugin.addTestRem('image_size_rem', '');
+      rem.text = [
+        { i: 'i', url: 'https://example.com/a.png', width: 100, height: 50 },
+        ' text',
+      ] as unknown as string[];
+
+      const result = await adapter.setImageSize({ remId: 'image_size_rem', width: 300 });
+
+      expect(result.imagesResized).toBe(1);
+      expect(rem.text[0]).toMatchObject({ i: 'i', width: 300, height: 150 });
+      expect(result.items[0]).toMatchObject({
+        remId: 'image_size_rem',
+        width: 300,
+        height: 150,
+      });
+    });
+
+    it('should set explicit height and remove percent', async () => {
+      const rem = plugin.addTestRem('image_size_explicit', '');
+      rem.text = [{ i: 'i', url: 'https://example.com/a.png', percent: 50 }] as unknown as string[];
+
+      await adapter.setImageSize({ remId: 'image_size_explicit', width: 200, height: 80 });
+
+      expect(rem.text[0]).toMatchObject({ width: 200, height: 80 });
+      expect(rem.text[0]).not.toHaveProperty('percent');
+    });
+
+    it('should assign widths to unsized descendant images and skip sized/card Rems', async () => {
+      const root = plugin.addTestRem('image_under_root', 'Root');
+      const child1 = plugin.addTestRem('image_under_child1', '');
+      child1.text = [{ i: 'i', url: 'https://example.com/1.png' }] as unknown as string[];
+      await child1.setParent(root);
+      const child2 = plugin.addTestRem('image_under_child2', '');
+      child2.text = [
+        { i: 'i', url: 'https://example.com/2.png', width: 100 },
+      ] as unknown as string[];
+      await child2.setParent(root);
+      const cardChild = plugin.addTestRem('image_under_card', '');
+      cardChild.text = [{ i: 'i', url: 'https://example.com/3.png' }] as unknown as string[];
+      cardChild.backText = ['answer'];
+      await cardChild.setParent(root);
+      const child4 = plugin.addTestRem('image_under_child4', '');
+      child4.text = [{ i: 'i', url: 'https://example.com/4.png' }] as unknown as string[];
+      await child4.setParent(root);
+
+      const result = await adapter.setImageSize({
+        remId: 'image_under_root',
+        scope: 'descendants',
+        widths: [250, 350],
+      });
+
+      expect(result.items).toEqual([
+        { remId: 'image_under_child1', width: 250 },
+        { remId: 'image_under_child4', width: 350 },
+      ]);
+      expect(child1.text[0]).toMatchObject({ width: 250 });
+      expect(child2.text[0]).toMatchObject({ width: 100 });
+      expect(cardChild.text[0]).not.toHaveProperty('width');
+      expect(child4.text[0]).toMatchObject({ width: 350 });
+    });
+
+    it('should validate scope parameters', async () => {
+      plugin.addTestRem('image_size_validation', 'Note');
+
+      await expect(adapter.setImageSize({ remId: 'image_size_validation' })).rejects.toThrow(
+        'width must be a positive number'
+      );
+      await expect(
+        adapter.setImageSize({ remId: 'image_size_validation', scope: 'descendants' })
+      ).rejects.toThrow('widths must be a non-empty array');
+      await expect(
+        adapter.setImageSize({
+          remId: 'image_size_validation',
+          scope: 'descendants',
+          widths: [100],
+          width: 50,
+        })
+      ).rejects.toThrow('scope "descendants" accepts widths only');
+    });
+  });
+
+  describe('setFontSize and addSource', () => {
+    it('should set and clear font size with readback', async () => {
+      plugin.addTestRem('font_size_rem', 'Heading');
+
+      const set = await adapter.setFontSize({ remId: 'font_size_rem', size: 'H2' });
+      expect(set.fontSize).toBe('H2');
+      const cleared = await adapter.setFontSize({ remId: 'font_size_rem', size: null });
+      expect(cleared.fontSize).toBeNull();
+      await expect(
+        adapter.setFontSize({ remId: 'font_size_rem', size: 'H4' as never })
+      ).rejects.toThrow('size must be one of H1, H2, H3, or null');
+    });
+
+    it('should add a source Rem and return the source list', async () => {
+      plugin.addTestRem('source_target', 'Target');
+      plugin.addTestRem('source_pdf', 'PDF Source');
+
+      const result = await adapter.addSource({
+        remId: 'source_target',
+        sourceRemId: 'source_pdf',
+      });
+
+      expect(result.sourceRemId).toBe('source_pdf');
+      expect(result.sources).toEqual([{ remId: 'source_pdf', title: 'PDF Source' }]);
+      await expect(
+        adapter.addSource({ remId: 'source_target', sourceRemId: 'source_target' })
+      ).rejects.toThrow('Cannot add a note as its own source');
+      await expect(
+        adapter.addSource({ remId: 'source_target', sourceRemId: 'missing_source_pdf' })
+      ).rejects.toThrow('Source note not found: missing_source_pdf');
+    });
+  });
+
+  describe('queryCards', () => {
+    function addCardRem(
+      id: string,
+      title: string,
+      cards: unknown[],
+      options: { backText?: string[] } = {}
+    ): MockRem {
+      const rem = plugin.addTestRem(id, title);
+      rem.setCardsMock(cards);
+      if (options.backText) rem.backText = options.backText;
+      return rem;
+    }
+
+    it('should return card progress, study states, and marks under a root Rem', async () => {
+      const root = plugin.addTestRem('query_root', 'Root');
+      const reviewed = addCardRem(
+        'query_card_reviewed',
+        'Reviewed Q',
+        [
+          {
+            _id: 'card_r1',
+            remId: 'query_card_reviewed',
+            type: 'forward',
+            createdAt: 100,
+            nextRepetitionTime: 1000,
+            repetitionHistory: [{ date: 900, score: 1, responseTime: 250 }],
+          },
+        ],
+        { backText: ['Reviewed Answer'] }
+      );
+      reviewed.setIsCardItem(true);
+      await reviewed.addPowerup('x');
+      const fresh = addCardRem('query_card_new', 'New Q', [
+        {
+          _id: 'card_n1',
+          remId: 'query_card_new',
+          type: 'backward',
+          createdAt: 500,
+          nextRepetitionTime: 500,
+        },
+      ]);
+      const unknown = addCardRem('query_card_unknown', 'Unknown Q', [
+        {
+          _id: 'card_u1',
+          remId: 'query_card_unknown',
+          type: { clozeId: 'cloze_1' },
+          createdAt: 300,
+          lastRepetitionTime: 450,
+        },
+      ]);
+      const plain = plugin.addTestRem('query_card_plain', 'Plain note');
+      for (const child of [reviewed, fresh, unknown, plain]) {
+        await child.setParent(root);
+      }
+      reviewed.setTagRemsMock([new MockRem('legacy_tag_rem', 'Readings')]);
+
+      const result = await adapter.queryCards({
+        rootRemId: 'query_root',
+        fields: ['remId', 'title', 'headline', 'study', 'cards', 'marks', 'tags', 'back'],
+      });
+
+      expect(result.totalResults).toBe(5);
+      expect(result.scanned).toBe(5);
+      expect(result.hasMore).toBe(false);
+      const byId = new Map(result.results.map((item) => [item.remId, item]));
+
+      expect(byId.get('query_card_reviewed')).toMatchObject({
+        study: 'reviewed',
+        back: 'Reviewed Answer',
+        cards: [
+          {
+            cardId: 'card_r1',
+            type: 'forward',
+            reviewed: true,
+            repetitions: 1,
+            historyIncomplete: false,
+          },
+        ],
+        marks: { isCardItem: true, extraCardDetail: true, legacyExtraCardDetail: false },
+        tags: [{ tagRemId: 'legacy_tag_rem', name: 'Readings' }],
+      });
+      expect(byId.get('query_card_new')).toMatchObject({
+        study: 'new',
+        cards: [{ cardId: 'card_n1', type: 'backward', reviewed: false, repetitions: null }],
+      });
+      expect(byId.get('query_card_unknown')).toMatchObject({
+        study: 'unknown',
+        cards: [
+          {
+            cardId: 'card_u1',
+            type: 'cloze:cloze_1',
+            reviewed: null,
+            historyIncomplete: true,
+          },
+        ],
+      });
+      expect(byId.get('query_card_plain')).not.toHaveProperty('study');
+      expect(byId.get('query_card_plain')?.cards).toEqual([]);
+      expect(byId.get('query_root')).toMatchObject({ title: 'Root', cards: [] });
+    });
+
+    it('should filter by study state, mark (real vs legacy Extra), contains, and fields', async () => {
+      const root = plugin.addTestRem('query_filter_root', 'Filter Root');
+      const extra = plugin.addTestRem('query_filter_extra', 'Extra detail');
+      await extra.addPowerup('x');
+      const legacy = plugin.addTestRem('query_filter_legacy', 'Legacy detail');
+      legacy.setTagRemsMock([new MockRem('legacy_extra_tag', 'Extra Card Detail')]);
+      const noCard = plugin.addTestRem('query_filter_plain', 'Plain');
+      for (const child of [extra, legacy, noCard]) await child.setParent(root);
+
+      const extraOnly = await adapter.queryCards({
+        rootRemId: root._id,
+        mark: 'extra',
+        fields: ['remId', 'marks'],
+      });
+      expect(extraOnly.results.map((item) => item.remId)).toEqual(['query_filter_extra']);
+      expect(extraOnly.results[0]).not.toHaveProperty('title');
+      expect(extraOnly.results[0]?.marks?.extraCardDetail).toBe(true);
+
+      const legacyOnly = await adapter.queryCards({
+        rootRemId: root._id,
+        mark: 'legacy',
+        fields: ['remId'],
+      });
+      expect(legacyOnly.results.map((item) => item.remId)).toEqual(['query_filter_legacy']);
+
+      const contains = await adapter.queryCards({
+        rootRemId: root._id,
+        contains: 'DETAIL',
+        fields: ['remId', 'title'],
+      });
+      expect(contains.results.map((item) => item.remId)).toEqual([
+        'query_filter_extra',
+        'query_filter_legacy',
+      ]);
+    });
+
+    it('should query directly tagged Rems by tagRemId and expose history when requested', async () => {
+      const tag = plugin.addTestRem('query_tag_rem', 'My Tag');
+      const tagged = addCardRem('query_tagged_card', 'Tagged Q', [
+        {
+          _id: 'card_h1',
+          remId: 'query_tagged_card',
+          type: 'forward',
+          createdAt: 10,
+          repetitionHistory: [
+            { date: 100, score: 1, scheduled: 90, isCram: false },
+            { date: 120, score: 2 },
+          ],
+        },
+      ]);
+      tag.setTaggedRemsMock([tagged]);
+
+      const result = await adapter.queryCards({
+        tagRemId: 'query_tag_rem',
+        fields: ['remId', 'history'],
+      });
+
+      expect(result.results).toEqual([
+        {
+          remId: 'query_tagged_card',
+          history: [
+            {
+              cardId: 'card_h1',
+              repetitionHistory: [
+                { date: 100, score: 1, scheduled: 90, isCram: false },
+                { date: 120, score: 2 },
+              ],
+            },
+          ],
+        },
+      ]);
+    });
+
+    it('should page results with cursor snapshots and reject mixed cursor parameters', async () => {
+      const root = plugin.addTestRem('query_page_root', 'Page Root');
+      for (const suffix of ['a', 'b', 'c']) {
+        const rem = plugin.addTestRem(`query_page_${suffix}`, `Page ${suffix}`);
+        rem.setCardsMock([
+          { _id: `card_page_${suffix}`, remId: `query_page_${suffix}`, type: 'forward' },
+        ]);
+        await rem.setParent(root);
+      }
+
+      const first = await adapter.queryCards({
+        rootRemId: 'query_page_root',
+        fields: ['remId'],
+        limit: 2,
+      });
+      expect(first.results.map((item) => item.remId)).toEqual(['query_page_root', 'query_page_a']);
+      expect(first.hasMore).toBe(true);
+      expect(first.nextCursor).toBeTruthy();
+      expect(first.totalResults).toBe(4);
+
+      const second = await adapter.queryCards({ cursor: first.nextCursor, limit: 2 });
+      expect(second.results.map((item) => item.remId)).toEqual(['query_page_b', 'query_page_c']);
+      expect(second.hasMore).toBe(false);
+      expect(second.nextCursor).toBeUndefined();
+      expect(second.totalResults).toBe(4);
+
+      await expect(
+        adapter.queryCards({ cursor: first.nextCursor, limit: 2, rootRemId: 'query_page_root' })
+      ).rejects.toThrow('When cursor is provided, pass only cursor and optional limit');
+      await expect(adapter.queryCards({ cursor: 'bad_cursor' })).rejects.toThrow(
+        'Invalid query_cards cursor'
+      );
+    });
+
+    it('should validate query parameters and missing roots or tags', async () => {
+      plugin.addTestRem('query_validation_root', 'Root');
+
+      await expect(adapter.queryCards({})).rejects.toThrow(
+        'query_cards requires exactly one of rootRemId or tagRemId'
+      );
+      await expect(
+        adapter.queryCards({ rootRemId: 'query_validation_root', tagRemId: 'some_tag' })
+      ).rejects.toThrow('query_cards requires exactly one of rootRemId or tagRemId');
+      await expect(adapter.queryCards({ rootRemId: 'missing_query_root' })).rejects.toThrow(
+        'Note not found: missing_query_root'
+      );
+      await expect(adapter.queryCards({ tagRemId: 'missing_query_tag' })).rejects.toThrow(
+        'Tag not found: missing_query_tag'
+      );
+      await expect(
+        adapter.queryCards({ rootRemId: 'query_validation_root', scope: 'bad' as never })
+      ).rejects.toThrow('scope must be one of tree, children, self');
+      await expect(
+        adapter.queryCards({ rootRemId: 'query_validation_root', study: 'bad' as never })
+      ).rejects.toThrow('study must be one of reviewed, new, mixed, unknown');
+      await expect(
+        adapter.queryCards({ rootRemId: 'query_validation_root', mark: 'bad' as never })
+      ).rejects.toThrow('mark must be one of');
+      await expect(
+        adapter.queryCards({ rootRemId: 'query_validation_root', fields: ['bogus' as never] })
+      ).rejects.toThrow('Unsupported field: bogus');
+    });
+  });
+
   describe('Rich text extraction', () => {
     it('should resolve Rem references via SDK lookup', async () => {
       plugin.addTestRem('ref_target', 'Referenced Note');
@@ -4013,6 +4737,20 @@ describe('RemAdapter', () => {
 
       const result = await adapter.readNote({ remId: 'cloze_test' });
       expect(result.title).toBe('The answer is 42');
+    });
+
+    it('should not leak cloze hint annotation elements into rendered text', async () => {
+      const testRem = plugin.addTestRem('cloze_hint_render_test', '');
+      testRem.text = [
+        'The capital is ',
+        { i: 'm', text: 'Paris', cId: 'cloze_1' },
+        { i: 'm', text: 'city name', 'cloze-hint': true },
+      ] as unknown as string[];
+
+      const result = await adapter.readNote({ remId: 'cloze_hint_render_test', view: 'full' });
+      expect(result.title).toBe('The capital is Paris');
+      expect(result.headline).toBe('The capital is Paris');
+      expect(result.rawText).toEqual(testRem.text);
     });
 
     it('should expose card hints and raw rich text only in full view', async () => {
