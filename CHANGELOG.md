@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic
 Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.20.0] - 2026-12-19
+
+### Added
+
+- Add an optional `WebSocket auth token` bridge setting sent as `authToken` in the WebSocket
+  `hello` message to authenticate with a server started with `--ws-token` / `REMNOTE_WS_TOKEN`;
+  changing the token or WebSocket URL recreates the client with the new hello.
+- Add bounded-concurrency child reads (up to 8 concurrent reads) for structured reads and
+  `list_children`, preserving output order.
+- Add child-list snapshot consistency validation (duplicate/missing IDs, parent mismatch) that
+  fails with a retryable "Inconsistent child list from SDK. Wait for sync and retry." error
+  instead of returning a silently inconsistent subtree.
+- Byte-cap `query_cards` pages (28,000 serialized characters soft cap) while preserving cursor
+  paging offsets.
+
 ## [0.19.0] - 2026-12-19
 
 ### Added
