@@ -20,6 +20,11 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 - Byte-cap `query_cards` pages (28,000 serialized characters soft cap) while preserving cursor
   paging offsets.
 
+### Fixed
+
+- Strip the internal `_sourceIndex` field from `list_children` rows so API output (and consumers
+  that hash rows) do not include volatile list position data.
+
 ## [0.19.0] - 2026-12-19
 
 ### Added

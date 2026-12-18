@@ -4541,6 +4541,17 @@ describe('RemAdapter', () => {
       expect(seen).toEqual(['byte_cap_root', 'byte_cap_a', 'byte_cap_b']);
     });
 
+    it('should not expose internal _sourceIndex fields in list_children rows', async () => {
+      const parent = plugin.addTestRem('list_index_parent', 'Parent');
+      const child = plugin.addTestRem('list_index_child', 'Child');
+      await child.setParent(parent);
+
+      const result = await adapter.listChildren({ parentRemId: 'list_index_parent' });
+
+      expect(result.children[0]).not.toHaveProperty('_sourceIndex');
+      expect(result.children[0]?.title).toBe('Child');
+    });
+
     it('should keep structured read order under bounded-concurrency child reads', async () => {
       const root = plugin.addTestRem('concurrency_root', 'Root');
       const expected: string[] = [];

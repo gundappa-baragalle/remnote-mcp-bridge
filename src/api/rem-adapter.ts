@@ -4186,7 +4186,17 @@ export class RemAdapter {
     const results: SearchResultItem[] = await this.mapWithConcurrency(
       pageChildren,
       READ_CHILD_CONCURRENCY,
-      (child, index) => this.buildSearchResultItem(child, offset + index, options, tagNameCache)
+      async (child, index) => {
+        const built = await this.buildSearchResultItem(
+          child,
+          offset + index,
+          options,
+          tagNameCache
+        );
+        const item: SearchResultItem = { ...built };
+        delete (item as { _sourceIndex?: number })._sourceIndex;
+        return item;
+      }
     );
 
     const nextOffset = offset + limit;
