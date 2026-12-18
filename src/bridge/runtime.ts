@@ -223,11 +223,16 @@ class BridgeRuntimeController implements BridgeRuntime {
     }
 
     const previousWsUrl = this.settings.wsUrl;
+    const previousAuthToken = this.settings.authToken;
     this.settings = { ...this.settings, ...nextSettings };
     this.adapter.updateSettings(this.settings);
 
-    if (this.settings.wsUrl !== previousWsUrl) {
-      this.addLog(`WebSocket URL updated to ${this.settings.wsUrl}`, 'info');
+    if (this.settings.wsUrl !== previousWsUrl || this.settings.authToken !== previousAuthToken) {
+      if (this.settings.wsUrl !== previousWsUrl) {
+        this.addLog(`WebSocket URL updated to ${this.settings.wsUrl}`, 'info');
+      } else {
+        this.addLog('WebSocket auth token changed; reconnecting with new hello', 'info');
+      }
       this.wsClient.disconnect();
       this.wsClient = this.createWebSocketClient(this.settings.wsUrl);
       this.wsClient.setMessageHandler(this.handleRequest);
@@ -256,6 +261,7 @@ class BridgeRuntimeController implements BridgeRuntime {
     return new WebSocketClient({
       url,
       pluginVersion: __PLUGIN_VERSION__,
+      ...(this.settings.authToken ? { authToken: this.settings.authToken } : {}),
       maxReconnectAttempts: 10,
       initialReconnectDelay: 1000,
       maxReconnectDelay: 30000,

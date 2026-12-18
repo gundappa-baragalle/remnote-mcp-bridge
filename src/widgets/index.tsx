@@ -18,6 +18,7 @@ import {
   SETTING_JOURNAL_PREFIX,
   SETTING_JOURNAL_TIMESTAMP,
   SETTING_WS_URL,
+  SETTING_AUTH_TOKEN,
   SETTING_DEFAULT_PARENT,
   DEFAULT_ACCEPT_WRITE_OPERATIONS,
   DEFAULT_ACCEPT_REPLACE_OPERATION,
@@ -86,6 +87,14 @@ export async function activateAutomationBridge(plugin: ReactRNPlugin) {
     title: 'WebSocket server URL',
     description: 'URL of the automation bridge WebSocket server',
     defaultValue: DEFAULT_WS_URL,
+  });
+
+  await plugin.settings.registerStringSetting({
+    id: SETTING_AUTH_TOKEN,
+    title: 'WebSocket auth token',
+    description:
+      'Optional shared secret sent in the bridge hello; must match the server --ws-token / REMNOTE_WS_TOKEN (leave empty to disable)',
+    defaultValue: '',
   });
 
   await plugin.settings.registerStringSetting({

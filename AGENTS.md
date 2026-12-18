@@ -58,6 +58,11 @@ interleave SDK mutations. Markdown tree creation converts `/extra` child lines t
 `/hint` child lines under a card to card-hint metadata, preserves literal `→` arrows via placeholders, and full views
 expose hints, controlled features, and raw rich text.
 
+Optional `WebSocket auth token` setting is sent as `authToken` in the WebSocket `hello`; changing the token or URL
+recreates the client with the new hello. Structured reads and `list_children` fetch children with bounded concurrency and
+validate child snapshots (retryable "Inconsistent child list from SDK" error on duplicate/missing/parent-mismatch
+entries); `query_cards` pages are byte-capped while preserving cursor offsets.
+
 ### Compatibility and Version Signaling
 
 - On connect, plugin sends WebSocket `hello` with plugin version.

@@ -27,6 +27,7 @@ import {
 } from '../../src/widgets/runtime-ui-bridge';
 import {
   SETTING_WS_URL,
+  SETTING_AUTH_TOKEN,
   SETTING_ACCEPT_WRITE_OPERATIONS,
   SETTING_ACCEPT_REPLACE_OPERATION,
   SETTING_ACCEPT_DELETE_OPERATION,
@@ -82,6 +83,34 @@ describe('Bridge runtime', () => {
     expect(snapshot.logs.some((entry) => entry.message.includes('RemAdapter initialized'))).toBe(
       true
     );
+  });
+
+  it('sends the configured WebSocket auth token in the hello message', async () => {
+    plugin.setTestSetting(SETTING_WS_URL, 'ws://127.0.0.1:3002');
+    plugin.setTestSetting(SETTING_AUTH_TOKEN, '  shared-secret  ');
+
+    runtime = await initializeBridgeRuntime(plugin as unknown as never);
+    await wait(10);
+
+    const sent = MockWebSocket.instances.at(-1)?.sentMessages ?? [];
+    const hello = sent
+      .map((message) => JSON.parse(message))
+      .find((message) => message.type === 'hello');
+    expect(hello).toMatchObject({
+      type: 'hello',
+      version: __PLUGIN_VERSION__,
+      authToken: 'shared-secret',
+    });
+
+    plugin.setTestSetting(SETTING_AUTH_TOKEN, '');
+    plugin.emitEvent(SettingEvents.SettingChanged, {}, SETTING_AUTH_TOKEN);
+    await wait(20);
+    const latest = MockWebSocket.instances.at(-1)?.sentMessages ?? [];
+    const nextHello = latest
+      .map((message) => JSON.parse(message))
+      .find((message) => message.type === 'hello');
+    expect(nextHello).toBeDefined();
+    expect(nextHello).not.toHaveProperty('authToken');
   });
 
   it('maps localhost build URLs to development install mode', () => {

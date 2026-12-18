@@ -13,6 +13,7 @@ export const SETTING_AUTO_TAG_REM_ID = 'automation-bridge-auto-tag-rem-id';
 export const SETTING_JOURNAL_PREFIX = 'automation-bridge-journal-prefix';
 export const SETTING_JOURNAL_TIMESTAMP = 'automation-bridge-journal-timestamp';
 export const SETTING_WS_URL = 'automation-bridge-ws-url';
+export const SETTING_AUTH_TOKEN = 'automation-bridge-auth-token';
 export const SETTING_DEFAULT_PARENT = 'automation-bridge-default-parent';
 
 /** All bridge setting IDs, used to subscribe to RemNote setting-change events. */
@@ -25,6 +26,7 @@ export const AUTOMATION_BRIDGE_SETTING_IDS = [
   SETTING_JOURNAL_PREFIX,
   SETTING_JOURNAL_TIMESTAMP,
   SETTING_WS_URL,
+  SETTING_AUTH_TOKEN,
   SETTING_DEFAULT_PARENT,
 ] as const;
 
@@ -46,6 +48,7 @@ export interface AutomationBridgeSettings {
   journalPrefix: string;
   journalTimestamp: boolean;
   wsUrl: string;
+  authToken: string;
   defaultParentId: string;
 }
 
@@ -59,6 +62,7 @@ export function getDefaultAutomationBridgeSettings(): AutomationBridgeSettings {
     journalPrefix: DEFAULT_JOURNAL_PREFIX,
     journalTimestamp: true,
     wsUrl: DEFAULT_WS_URL,
+    authToken: '',
     defaultParentId: '',
   };
 }
@@ -77,6 +81,7 @@ export async function readAutomationBridgeSettings(
     journalPrefix,
     journalTimestamp,
     wsUrl,
+    authToken,
     defaultParentId,
   ] = await Promise.all([
     plugin.settings.getSetting<boolean>(SETTING_ACCEPT_WRITE_OPERATIONS),
@@ -87,6 +92,7 @@ export async function readAutomationBridgeSettings(
     plugin.settings.getSetting<string>(SETTING_JOURNAL_PREFIX),
     plugin.settings.getSetting<boolean>(SETTING_JOURNAL_TIMESTAMP),
     plugin.settings.getSetting<string>(SETTING_WS_URL),
+    plugin.settings.getSetting<string>(SETTING_AUTH_TOKEN),
     plugin.settings.getSetting<string>(SETTING_DEFAULT_PARENT),
   ]);
 
@@ -109,6 +115,7 @@ export async function readAutomationBridgeSettings(
     journalTimestamp:
       typeof journalTimestamp === 'boolean' ? journalTimestamp : defaults.journalTimestamp,
     wsUrl: typeof wsUrl === 'string' && wsUrl.trim() ? wsUrl : defaults.wsUrl,
+    authToken: typeof authToken === 'string' ? authToken.trim() : defaults.authToken,
     defaultParentId:
       typeof defaultParentId === 'string' ? defaultParentId : defaults.defaultParentId,
   };

@@ -19,6 +19,7 @@ import {
   SETTING_JOURNAL_PREFIX,
   SETTING_JOURNAL_TIMESTAMP,
   SETTING_WS_URL,
+  SETTING_AUTH_TOKEN,
   SETTING_DEFAULT_PARENT,
   DEFAULT_WS_URL,
   AutomationBridgeSettings,
@@ -257,6 +258,7 @@ export function AutomationBridgeWidget() {
     []
   );
   const wsUrl = useTracker(() => plugin.settings.getSetting<string>(SETTING_WS_URL), []);
+  const authToken = useTracker(() => plugin.settings.getSetting<string>(SETTING_AUTH_TOKEN), []);
   const defaultParentId = useTracker(
     () => plugin.settings.getSetting<string>(SETTING_DEFAULT_PARENT),
     []
@@ -334,6 +336,7 @@ export function AutomationBridgeWidget() {
       journalPrefix === undefined ||
       journalTimestamp === undefined ||
       wsUrl === undefined ||
+      authToken === undefined ||
       defaultParentId === undefined
     ) {
       return;
@@ -348,6 +351,7 @@ export function AutomationBridgeWidget() {
       journalPrefix,
       journalTimestamp,
       wsUrl,
+      authToken,
       defaultParentId,
     };
 
@@ -375,6 +379,7 @@ export function AutomationBridgeWidget() {
     journalPrefix,
     journalTimestamp,
     wsUrl,
+    authToken,
     defaultParentId,
   ]);
 

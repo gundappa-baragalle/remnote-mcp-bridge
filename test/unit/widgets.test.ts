@@ -33,6 +33,7 @@ import {
   SETTING_JOURNAL_PREFIX,
   SETTING_JOURNAL_TIMESTAMP,
   SETTING_WS_URL,
+  SETTING_AUTH_TOKEN,
   SETTING_DEFAULT_PARENT,
 } from '../../src/settings';
 import { activateAutomationBridge, deactivateAutomationBridge } from '../../src/widgets/index';
@@ -70,7 +71,7 @@ describe('Automation Bridge activation', () => {
     await activateAutomationBridge(mockPlugin as ReactRNPlugin);
 
     expect(registerBooleanSettingSpy).toHaveBeenCalledTimes(5);
-    expect(registerStringSettingSpy).toHaveBeenCalledTimes(4);
+    expect(registerStringSettingSpy).toHaveBeenCalledTimes(5);
     expect(registerBooleanSettingSpy).toHaveBeenCalledWith(
       expect.objectContaining({ id: SETTING_ACCEPT_WRITE_OPERATIONS })
     );
@@ -98,6 +99,9 @@ describe('Automation Bridge activation', () => {
     );
     expect(registerStringSettingSpy).toHaveBeenCalledWith(
       expect.objectContaining({ id: SETTING_WS_URL })
+    );
+    expect(registerStringSettingSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ id: SETTING_AUTH_TOKEN })
     );
     expect(registerStringSettingSpy).toHaveBeenCalledWith(
       expect.objectContaining({ id: SETTING_DEFAULT_PARENT })
