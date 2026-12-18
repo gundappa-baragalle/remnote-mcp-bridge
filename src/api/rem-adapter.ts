@@ -411,7 +411,7 @@ export interface CreateTableParams {
 
 export interface CreateTableResult {
   tableRemId: string;
-  tagRemId: string;
+  tablePortalRemId?: string;
   title: string;
   columns: Array<{
     propertyId: string;
@@ -4727,9 +4727,15 @@ export class RemAdapter {
     if (powerupNamespace && typeof powerupNamespace.getPowerupByCode === 'function') {
       await Promise.all(
         Object.values(BuiltInPowerupCodes).map(async (code) => {
-          const powerupRem = await powerupNamespace.getPowerupByCode!(code);
-          if (powerupRem?._id) {
-            byRemId.set(powerupRem._id, code);
+          try {
+            const powerupRem = await powerupNamespace.getPowerupByCode!(code);
+            if (powerupRem?._id) {
+              byRemId.set(powerupRem._id, code);
+            }
+          } catch {
+            // Some BuiltInPowerupCodes enum values may not resolve to a
+            // powerup Rem in a given knowledge base or SDK build; skip them
+            // instead of rejecting the whole lookup.
           }
         })
       );
@@ -5026,7 +5032,11 @@ export class RemAdapter {
           typeApplied: requestedType === actualType || requestedType === 'text',
         });
       }
-      return { tableRemId: table._id, tagRemId: tag._id, title, columns };
+      // The tag Rem is the canonical table Rem: it owns the property
+      // columns and rows are tagged with it (read_table/create_table_row
+      // resolve tables by this ID). The portal Rem returned by
+      // plugin.rem.createTable(tag) is the visual table view.
+      return { tableRemId: tag._id, tablePortalRemId: table._id, title, columns };
     } catch (error) {
       await tag.remove();
       throw error;
@@ -5116,9 +5126,10 @@ export class RemAdapter {
       }
     }
     if (parent) await rem.setParent(parent);
+    const refreshed = (await this.plugin.rem.findOne(rem._id)) ?? rem;
     return {
       remId: rem._id,
-      title: (await this.getTitleAndDetail(rem)).title,
+      title: (await this.getTitleAndDetail(refreshed)).title,
       url,
     };
   }
@@ -5995,9 +6006,13 @@ export class RemAdapter {
     if (powerupNamespace && typeof powerupNamespace.getPowerupByCode === 'function') {
       await Promise.all(
         EXPOSED_POWERUP_CODES.map(async (code) => {
-          const powerupRem = await powerupNamespace.getPowerupByCode!(code);
-          if (powerupRem?._id) {
-            result[code] = powerupRem._id;
+          try {
+            const powerupRem = await powerupNamespace.getPowerupByCode!(code);
+            if (powerupRem?._id) {
+              result[code] = powerupRem._id;
+            }
+          } catch {
+            // Skip unresolvable powerup codes rather than failing status.
           }
         })
       );

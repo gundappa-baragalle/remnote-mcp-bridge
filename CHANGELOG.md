@@ -34,6 +34,14 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Cloze hint annotations no longer leak into rendered titles/headlines; native markdown cloze `cId`s
   are preserved unchanged.
+- Fix `create_table` so `tableRemId` is the canonical table/tag Rem ID accepted by `create_table_row`
+  and `read_table`; the portal view Rem ID is returned separately as `tablePortalRemId` (rows tagged
+  with the portal view were invisible to `read_table`).
+- Fix `update_note` runtime dispatch to forward `richText`, `richTextBack`, and `mergeFromRemId` to
+  the adapter.
+- Fix `create_link_rem` response title by re-reading the created Rem after writing the title.
+- Fix `update_tags` powerup routing when some built-in powerup codes cannot be resolved: skip
+  unresolvable codes instead of failing the whole lookup and falling through to `addTag`.
 
 ## [0.18.1] - 2026-12-19
 

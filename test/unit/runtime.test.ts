@@ -336,8 +336,21 @@ describe('Bridge runtime', () => {
     expect(linkResult.ok).toBe(true);
 
     const rem = plugin.addTestRem('p1_runtime_rem', 'Note');
+    plugin.addTestRem('p1_runtime_target', 'Target');
     const fontResult = await run('p1-font', 'set_font_size', { remId: rem._id, size: 'H2' });
     expect((fontResult.result as { fontSize: string }).fontSize).toBe('H2');
+    const tokensResult = await run('p1-tokens', 'update_note', {
+      remId: rem._id,
+      richText: [
+        { type: 'text', value: 'See ' },
+        { type: 'rem', remId: 'p1_runtime_target' },
+      ],
+    });
+    expect(tokensResult.ok).toBe(true);
+    expect(rem.text).toEqual([
+      'See ',
+      expect.objectContaining({ i: 'q', _id: 'p1_runtime_target' }),
+    ]);
     const richResult = await run('p1-rich', 'set_rich_text', {
       remId: rem._id,
       richText: ['plain ', { i: 'm', text: 'bold', b: true }],

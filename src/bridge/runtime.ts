@@ -7,7 +7,7 @@ import {
   type ReactRNPlugin,
   WindowEvents,
 } from '@remnote/plugin-sdk';
-import { RemAdapter, type SetPropertyValue } from '../api/rem-adapter';
+import { RemAdapter, type RichTextToken, type SetPropertyValue } from '../api/rem-adapter';
 import {
   type BridgeRequest,
   type CompanionInfo,
@@ -452,6 +452,9 @@ class BridgeRuntimeController implements BridgeRuntime {
           addAliases: payload.addAliases as string[] | undefined,
           removeAliases: payload.removeAliases as string[] | undefined,
           highlight: payload.highlight as string | number | null | undefined,
+          mergeFromRemId: payload.mergeFromRemId as string | undefined,
+          richText: payload.richText as RichTextToken[] | undefined,
+          richTextBack: payload.richTextBack as RichTextToken[] | undefined,
         });
         this.stats = { ...this.stats, updated: this.stats.updated + 1 };
         this.addHistoryEntry('update', result.titles || ['Note updated'], result.remIds);

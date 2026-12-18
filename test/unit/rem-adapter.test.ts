@@ -3385,6 +3385,25 @@ describe('RemAdapter', () => {
       expect(await testRem.hasPowerup('x')).toBe(false);
     });
 
+    it('should tolerate unresolved built-in powerup codes when routing powerup tags', async () => {
+      plugin.addTestPowerupRem('x', 'powerup_extra_detail_id', 'Extra Card Detail');
+      const testRem = plugin.addTestRem('powerup_tag_lookup_test', 'Card line');
+      const originalImpl = plugin.powerup.getPowerupByCode.getMockImplementation();
+      plugin.powerup.getPowerupByCode.mockImplementation(async (code: string) => {
+        if (code === 'g') {
+          throw new Error('Cannot find powerup id');
+        }
+        return originalImpl ? originalImpl(code) : null;
+      });
+
+      await adapter.updateTags({
+        remId: 'powerup_tag_lookup_test',
+        addTagRemIds: ['powerup_extra_detail_id'],
+      });
+
+      expect(await testRem.hasPowerup('x')).toBe(true);
+    });
+
     it('should throw for custom powerup tags instead of silently failing', async () => {
       const customPowerup = plugin.addTestRem('custom_powerup_id', 'Custom Powerup');
       customPowerup.setIsPowerupMock(true);
@@ -3807,10 +3826,14 @@ describe('RemAdapter', () => {
         requestedType: 'number',
         typeApplied: false,
       });
-      expect(await plugin.rem.findOne(result.tagRemId)).toBeTruthy();
-      expect(await plugin.rem.findOne(result.tableRemId)).toBeTruthy();
+      const tableRem = await plugin.rem.findOne(result.tableRemId);
+      const portalRem = await plugin.rem.findOne(result.tablePortalRemId!);
+      expect(tableRem).toBeTruthy();
+      expect(tableRem!.text).toEqual(['Projects']);
+      expect(portalRem).toBeTruthy();
+      expect(await portalRem!.isTable()).toBe(true);
       expect((await parent.getChildrenRem()).map((child) => child._id)).toEqual(
-        expect.arrayContaining([result.tagRemId, result.tableRemId])
+        expect.arrayContaining([result.tableRemId, result.tablePortalRemId!])
       );
       const property = await plugin.rem.findOne(result.columns[0].propertyId);
       expect(await property!.isProperty()).toBe(true);
