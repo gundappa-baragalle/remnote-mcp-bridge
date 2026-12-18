@@ -5,6 +5,36 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic
 Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.19.0] - 2026-12-19
+
+### Added
+
+- Add `create_table` and `create_table_row` actions for Advanced Tables: tag/table/property-column
+  creation with honest `typeApplied` reporting, and row creation tagged with the table plus validated
+  initial property values keyed by property Rem ID.
+- Add `manage_portal` action (create, add, remove, read) that reuses Rems inside portals without
+  reparenting them; `read` works with writes disabled.
+- Add `create_link_rem` action for http(s) external link Rems with optional Title powerup text and parent.
+- Add `query_cards` action for read-only flashcard inspection: card IDs/types, repetition history,
+  due/last/wrong timestamps, derived study states (`reviewed`/`new`/`mixed`/`unknown`), real-vs-legacy
+  Extra Card Detail marks, tags, paths, field selection, and cursor-snapshot paging. Never grades cards.
+- Add `set_rich_text` action: validated raw rich-text elements (multi-line strings and formatted text
+  elements with bold/italic/underline/code/super/subscript/highlight/colour/link) with a card-data guard
+  that refuses Rems holding flashcard data.
+- Add `set_image_size` action: resize images in one Rem field (width + optional/proportional height) or
+  assign widths in document order to unsized descendant images, skipping card-data Rems.
+- Add `set_font_size` (H1/H2/H3 or null) and `add_source` (attach an existing Rem as a source) actions.
+- Extend `update_note` with `richText`/`richTextBack` typed tokens (text, exact Rem reference, http(s)
+  image, http(s) link, code) and `mergeFromRemId` (merge a source Rem into the target with alias).
+- Protect literal Unicode arrows (`→`) during markdown writes with placeholders so they stay literal
+  text instead of becoming flashcard delimiters; skip `cloze-hint`/`multiline-card-item-hint`
+  annotation elements in rendered text; render http(s) `qId` inline links as markdown links.
+
+### Fixed
+
+- Cloze hint annotations no longer leak into rendered titles/headlines; native markdown cloze `cId`s
+  are preserved unchanged.
+
 ## [0.18.1] - 2026-12-19
 
 ### Added
