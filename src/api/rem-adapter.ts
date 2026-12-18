@@ -111,12 +111,190 @@ export interface MediaLocatorResult extends Omit<RemMediaMetadata, 'source'> {
   localToken: string;
 }
 
+export interface RichTextToken {
+  type: 'text' | 'rem' | 'image' | 'link' | 'code';
+  value?: string;
+  remId?: string;
+  url?: string;
+  width?: number;
+  height?: number;
+  language?: string;
+}
+
 export interface UpdateNoteParams {
   remId: string;
   title?: string;
   addAliases?: string[];
   removeAliases?: string[];
   highlight?: string | number | null;
+  mergeFromRemId?: string;
+  richText?: RichTextToken[];
+  richTextBack?: RichTextToken[];
+}
+
+export interface RawRichTextTextElement {
+  i: 'm';
+  text: string;
+  b?: boolean;
+  l?: boolean;
+  u?: boolean;
+  code?: boolean;
+  str?: boolean;
+  sup?: boolean;
+  sub?: boolean;
+  h?: string | number;
+  tc?: string | number;
+  url?: string;
+  language?: string;
+}
+
+export interface SetRichTextParams {
+  remId: string;
+  richText: Array<string | RawRichTextTextElement>;
+}
+
+export interface SetRichTextResult {
+  remId: string;
+  title: string;
+  elementCount: number;
+}
+
+export interface SetImageSizeParams {
+  remId: string;
+  scope?: 'rem' | 'descendants';
+  field?: MediaField;
+  width?: number;
+  height?: number;
+  widths?: number[];
+}
+
+export interface SetImageSizeItem {
+  remId: string;
+  width: number;
+  height?: number;
+}
+
+export interface SetImageSizeResult {
+  remId: string;
+  scope: 'rem' | 'descendants';
+  imagesResized: number;
+  items: SetImageSizeItem[];
+}
+
+export interface SetFontSizeParams {
+  remId: string;
+  size: 'H1' | 'H2' | 'H3' | null;
+}
+
+export interface SetFontSizeResult {
+  remId: string;
+  title: string;
+  fontSize: 'H1' | 'H2' | 'H3' | null;
+}
+
+export interface AddSourceParams {
+  remId: string;
+  sourceRemId: string;
+}
+
+export interface AddSourceResult {
+  remId: string;
+  sourceRemId: string;
+  sources: Array<{ remId: string; title: string }>;
+}
+
+export type QueryCardsScope = 'tree' | 'children' | 'self';
+export type QueryCardsStudyState = 'reviewed' | 'new' | 'mixed' | 'unknown';
+export type QueryCardsMark =
+  | 'extra'
+  | 'legacy'
+  | 'answer'
+  | 'disabled'
+  | 'multipleChoice'
+  | 'typeAnswer'
+  | 'list'
+  | 'autoSort';
+export type QueryCardsField =
+  | 'remId'
+  | 'title'
+  | 'headline'
+  | 'back'
+  | 'cardDirection'
+  | 'study'
+  | 'cards'
+  | 'history'
+  | 'marks'
+  | 'tags'
+  | 'path'
+  | 'document'
+  | 'remType';
+
+export interface QueryCardsParams {
+  rootRemId?: string;
+  tagRemId?: string;
+  scope?: QueryCardsScope;
+  study?: QueryCardsStudyState;
+  mark?: QueryCardsMark;
+  contains?: string;
+  fields?: QueryCardsField[];
+  limit?: number;
+  cursor?: string;
+}
+
+export interface QueryCardsCardInfo {
+  cardId: string;
+  remId: string;
+  type: string;
+  createdAt?: number;
+  lastRepetitionTime?: number;
+  nextRepetitionTime?: number;
+  timesWrongInRow?: number;
+  reviewed: boolean | null;
+  repetitions: number | null;
+  historyIncomplete: boolean;
+}
+
+export interface QueryCardsHistoryEntry {
+  date?: number;
+  score?: number;
+  scheduled?: number;
+  responseTime?: number;
+  isCram?: boolean;
+}
+
+export interface QueryCardsMarks {
+  isCardItem: boolean;
+  extraCardDetail: boolean;
+  legacyExtraCardDetail: boolean;
+  disabled: boolean;
+  autoSort: boolean;
+  listItem: boolean;
+  multipleChoice: boolean;
+  typeAnswer: boolean;
+}
+
+export interface QueryCardsResultItem {
+  remId: string;
+  title?: string;
+  headline?: string;
+  back?: string;
+  cardDirection?: CardDirection;
+  study?: QueryCardsStudyState;
+  cards?: QueryCardsCardInfo[];
+  history?: Array<{ cardId: string; repetitionHistory: QueryCardsHistoryEntry[] | null }>;
+  marks?: QueryCardsMarks;
+  tags?: TagInfo[];
+  path?: string[];
+  document?: boolean;
+  remType?: RemClassification;
+}
+
+export interface QueryCardsResult {
+  results: QueryCardsResultItem[];
+  hasMore: boolean;
+  nextCursor?: string;
+  scanned: number;
+  totalResults: number;
 }
 
 export interface SetDocumentStatusParams {
@@ -223,6 +401,65 @@ export interface ControlledRemFeatures {
 
 export interface SetRemFeaturesResult extends ControlledRemFeatures {
   remId: string;
+}
+
+export interface CreateTableParams {
+  title: string;
+  parentRemId?: string;
+  columns: Array<{ name: string; type?: string }>;
+}
+
+export interface CreateTableResult {
+  tableRemId: string;
+  tagRemId: string;
+  title: string;
+  columns: Array<{
+    propertyId: string;
+    name: string;
+    requestedType: string;
+    actualType: string;
+    typeApplied: boolean;
+  }>;
+}
+
+export interface CreateTableRowParams {
+  tableRemId: string;
+  title: string;
+  parentRemId?: string;
+  values?: Record<string, SetPropertyValue>;
+}
+
+export interface CreateTableRowResult {
+  remId: string;
+  tableRemId: string;
+  title: string;
+  propertyIds: string[];
+}
+
+export interface ManagePortalParams {
+  operation: 'create' | 'add' | 'remove' | 'read';
+  portalRemId?: string;
+  remId?: string;
+  title?: string;
+  parentRemId?: string;
+}
+
+export interface ManagePortalResult {
+  portalRemId: string;
+  portalType: string;
+  includedRems: Array<{ remId: string; title: string }>;
+}
+
+export interface CreateLinkRemParams {
+  url: string;
+  title?: string;
+  parentRemId?: string;
+}
+
+export interface CreateLinkRemResult {
+  remId: string;
+  title: string;
+  url: string;
 }
 
 export interface ReadTableParams {
@@ -515,6 +752,55 @@ interface ParsedSearchCursor {
   queryHash: string;
 }
 
+interface QueryCardsSnapshot {
+  id: string;
+  entries: QueryCardsResultItem[];
+  scanned: number;
+  createdAt: number;
+  lastAccessedAt: number;
+}
+
+const QUERY_CARDS_SCOPE_VALUES: readonly QueryCardsScope[] = ['tree', 'children', 'self'];
+const QUERY_CARDS_STUDY_VALUES: readonly QueryCardsStudyState[] = [
+  'reviewed',
+  'new',
+  'mixed',
+  'unknown',
+];
+const QUERY_CARDS_MARK_VALUES: readonly QueryCardsMark[] = [
+  'extra',
+  'legacy',
+  'answer',
+  'disabled',
+  'multipleChoice',
+  'typeAnswer',
+  'list',
+  'autoSort',
+];
+const QUERY_CARDS_FIELD_VALUES: readonly QueryCardsField[] = [
+  'remId',
+  'title',
+  'headline',
+  'back',
+  'cardDirection',
+  'study',
+  'cards',
+  'history',
+  'marks',
+  'tags',
+  'path',
+  'document',
+  'remType',
+];
+const QUERY_CARDS_DEFAULT_FIELDS: QueryCardsField[] = [
+  'remId',
+  'title',
+  'headline',
+  'cardDirection',
+  'study',
+  'cards',
+];
+
 type TagNameCache = Map<string, string | null>;
 
 type TagReferenceLike = {
@@ -538,9 +824,15 @@ interface IdReferenceToken {
   remId: string;
 }
 
+interface LiteralToken {
+  placeholder: string;
+  text: string;
+}
+
 interface PreparedMarkdown {
   markdown: string;
   idReferenceTokens: IdReferenceToken[];
+  literalTokens: LiteralToken[];
 }
 
 interface DiagnosticTrace {
@@ -553,12 +845,20 @@ const CONTENT_MODES: readonly ContentMode[] = ['none', 'markdown', 'structured']
 const RESULT_VIEWS: readonly ResultView[] = ['compact', 'standard', 'full'];
 const ID_REFERENCE_TOKEN_PATTERN = /\[\[id:([^\]\n]*)\]\]/g;
 const ID_REFERENCE_PLACEHOLDER_PREFIX = 'rnbridgeidrefplaceholder';
+const LITERAL_ARROW_PLACEHOLDER_PREFIX = 'rnbridgearrowplaceholder';
+/**
+ * RemNote's markdown importer treats the Unicode arrow as a flashcard
+ * delimiter (`A → B` becomes a Basic card and the arrow disappears). Literal
+ * arrows are swapped for placeholders before import and restored afterwards.
+ */
+const LITERAL_ARROW = '→';
 const LOCAL_FILE_PREFIX = '%LOCAL_FILE%';
 export class RemAdapter {
   private settings: AutomationBridgeSettings;
   private readonly emittedTagDebugKeys = new Set<string>();
   private readonly searchCursorSnapshots = new Map<string, SearchCursorSnapshot>();
   private readonly searchByTagCursorSnapshots = new Map<string, SearchByTagCursorSnapshot>();
+  private readonly queryCardsSnapshots = new Map<string, QueryCardsSnapshot>();
   private builtInPowerupCodeByRemId: Map<string, string> | undefined;
   private exposedPowerupRemIdsByCode: Record<string, string> | undefined;
   private nextDiagnosticSequence = 1;
@@ -641,6 +941,11 @@ export class RemAdapter {
           if (el['card-hint-front'] === true || el['card-hint-back'] === true) {
             break;
           }
+          // Cloze/multiline-card hint annotations are metadata elements, not
+          // content — skip them so hint text never leaks into rendered text.
+          if (el['cloze-hint'] === true || el['multiline-card-item-hint'] === true) {
+            break;
+          }
 
           // Formatted text
           let text = (el.text as string) || '';
@@ -658,11 +963,18 @@ export class RemAdapter {
           if (el.sub === true) text = `<sub>${text}</sub>`;
           if (el.h !== undefined && el.h !== null && el.h !== false) text = `==${text}==`;
 
-          // External URL link wraps the formatted text
-          if (typeof el.url === 'string' && el.url) {
-            text = `[${text}](${el.url})`;
+          // External URL link wraps the formatted text. Older RemNote
+          // elements store it in `url`; current elements use inline `qId`
+          // for URLs, while non-URL qId values reference another Rem.
+          const inlineUrl =
+            typeof el.url === 'string' && el.url
+              ? el.url
+              : typeof el.qId === 'string' && /^https?:\/\//i.test(el.qId)
+                ? el.qId
+                : undefined;
+          if (inlineUrl) {
+            text = `[${text}](${inlineUrl})`;
           }
-          // qId (inline link to another Rem) — just use text as-is
 
           parts.push(text);
           break;
@@ -1756,6 +2068,25 @@ export class RemAdapter {
     return `search_by_tag:v1:${snapshot.id}:${offset}:${snapshot.bindingHash}`;
   }
 
+  private createQueryCardsCursor(snapshot: QueryCardsSnapshot, offset: number): string | undefined {
+    if (offset >= snapshot.entries.length) {
+      return undefined;
+    }
+    return `query_cards:v1:${snapshot.id}:${offset}`;
+  }
+
+  private parseQueryCardsCursor(cursor: string): { snapshotId: string; offset: number } {
+    const parts = cursor.split(':');
+    if (parts.length !== 4 || parts[0] !== 'query_cards' || parts[1] !== 'v1') {
+      throw new Error('Invalid query_cards cursor');
+    }
+    const offset = Number(parts[3]);
+    if (!Number.isInteger(offset) || offset < 0) {
+      throw new Error('Invalid query_cards cursor offset');
+    }
+    return { snapshotId: parts[2], offset };
+  }
+
   private parseSearchCursor(cursor: string): ParsedSearchCursor {
     const parts = cursor.split(':');
     if (parts.length !== 5 || parts[0] !== 'search' || parts[1] !== 'v1') {
@@ -1804,14 +2135,23 @@ export class RemAdapter {
         this.searchByTagCursorSnapshots.delete(id);
       }
     }
+
+    for (const [id, snapshot] of this.queryCardsSnapshots.entries()) {
+      if (now - snapshot.lastAccessedAt > SEARCH_CURSOR_TTL_MS) {
+        this.queryCardsSnapshots.delete(id);
+      }
+    }
   }
 
   private enforceSearchSnapshotLimit(): void {
     this.enforceSnapshotMapLimit(this.searchCursorSnapshots);
     this.enforceSnapshotMapLimit(this.searchByTagCursorSnapshots);
+    this.enforceSnapshotMapLimit(this.queryCardsSnapshots);
   }
 
-  private enforceSnapshotMapLimit(snapshots: Map<string, { lastAccessedAt: number }>): void {
+  private enforceSnapshotMapLimit<T extends { lastAccessedAt: number }>(
+    snapshots: Map<string, T>
+  ): void {
     while (snapshots.size > SEARCH_CURSOR_MAX_ACTIVE) {
       let oldestId: string | undefined;
       let oldestAccess = Number.POSITIVE_INFINITY;
@@ -2440,7 +2780,8 @@ export class RemAdapter {
     return [text];
   }
 
-  private createIdReferencePlaceholder(
+  private createMarkdownPlaceholder(
+    prefix: string,
     index: number,
     markdown: string,
     usedPlaceholders: Set<string>
@@ -2448,7 +2789,7 @@ export class RemAdapter {
     let attempt = 0;
     while (true) {
       const suffix = attempt === 0 ? '' : `x${attempt}`;
-      const placeholder = `${ID_REFERENCE_PLACEHOLDER_PREFIX}${index}${suffix}`;
+      const placeholder = `${prefix}${index}${suffix}`;
       if (!markdown.includes(placeholder) && !usedPlaceholders.has(placeholder)) {
         usedPlaceholders.add(placeholder);
         return placeholder;
@@ -2471,22 +2812,20 @@ export class RemAdapter {
       remId: match[1].trim(),
     }));
 
-    if (matches.length === 0) {
-      return { markdown, idReferenceTokens: [] };
-    }
-
-    const uniqueRemIds = new Set<string>();
-    for (const match of matches) {
-      if (!match.remId) {
-        throw new Error('Reference token must include a Rem ID: [[id:<remId>]]');
+    if (matches.length > 0) {
+      const uniqueRemIds = new Set<string>();
+      for (const match of matches) {
+        if (!match.remId) {
+          throw new Error('Reference token must include a Rem ID: [[id:<remId>]]');
+        }
+        uniqueRemIds.add(match.remId);
       }
-      uniqueRemIds.add(match.remId);
-    }
 
-    for (const remId of uniqueRemIds) {
-      const rem = await this.plugin.rem.findOne(remId);
-      if (!rem) {
-        throw new Error(`Reference note not found: ${remId}`);
+      for (const remId of uniqueRemIds) {
+        const rem = await this.plugin.rem.findOne(remId);
+        if (!rem) {
+          throw new Error(`Reference note not found: ${remId}`);
+        }
       }
     }
 
@@ -2495,7 +2834,8 @@ export class RemAdapter {
     const idReferenceTokens: IdReferenceToken[] = [];
 
     for (const [index, match] of matches.entries()) {
-      const placeholder = this.createIdReferencePlaceholder(
+      const placeholder = this.createMarkdownPlaceholder(
+        ID_REFERENCE_PLACEHOLDER_PREFIX,
         index,
         preparedMarkdown,
         usedPlaceholders
@@ -2504,15 +2844,29 @@ export class RemAdapter {
       idReferenceTokens.push({ placeholder, remId: match.remId });
     }
 
-    return { markdown: preparedMarkdown, idReferenceTokens };
+    const literalTokens: LiteralToken[] = [];
+    let arrowIndex = 0;
+    while (preparedMarkdown.includes(LITERAL_ARROW)) {
+      const placeholder = this.createMarkdownPlaceholder(
+        LITERAL_ARROW_PLACEHOLDER_PREFIX,
+        arrowIndex,
+        preparedMarkdown,
+        usedPlaceholders
+      );
+      preparedMarkdown = preparedMarkdown.replace(LITERAL_ARROW, placeholder);
+      literalTokens.push({ placeholder, text: LITERAL_ARROW });
+      arrowIndex += 1;
+    }
+
+    return { markdown: preparedMarkdown, idReferenceTokens, literalTokens };
   }
 
-  private async replaceIdReferenceTokensInRichText(
+  private async replaceMarkdownTokensInRichText(
     richText: RichTextInterface,
-    idReferenceTokens: IdReferenceToken[]
+    preparedMarkdown: PreparedMarkdown
   ): Promise<RichTextInterface> {
     let nextRichText = richText;
-    for (const token of idReferenceTokens) {
+    for (const token of preparedMarkdown.idReferenceTokens) {
       const replacement = await this.createRemReferenceRichText(token.remId);
       nextRichText = await this.plugin.richText.replaceAllRichText(
         nextRichText,
@@ -2520,29 +2874,34 @@ export class RemAdapter {
         replacement
       );
     }
+    for (const token of preparedMarkdown.literalTokens) {
+      nextRichText = await this.plugin.richText.replaceAllRichText(
+        nextRichText,
+        [token.placeholder],
+        [token.text]
+      );
+    }
     return nextRichText;
   }
 
-  private async applyIdReferenceTokensToRem(
+  private async applyPreparedMarkdownTokensToRem(
     rem: PluginRem,
     preparedMarkdown: PreparedMarkdown
   ): Promise<void> {
-    if (preparedMarkdown.idReferenceTokens.length === 0) {
+    if (
+      preparedMarkdown.idReferenceTokens.length === 0 &&
+      preparedMarkdown.literalTokens.length === 0
+    ) {
       return;
     }
 
     if (rem.text) {
-      await rem.setText(
-        await this.replaceIdReferenceTokensInRichText(rem.text, preparedMarkdown.idReferenceTokens)
-      );
+      await rem.setText(await this.replaceMarkdownTokensInRichText(rem.text, preparedMarkdown));
     }
 
     if (rem.backText) {
       await rem.setBackText(
-        await this.replaceIdReferenceTokensInRichText(
-          rem.backText,
-          preparedMarkdown.idReferenceTokens
-        )
+        await this.replaceMarkdownTokensInRichText(rem.backText, preparedMarkdown)
       );
     }
   }
@@ -2631,13 +2990,100 @@ export class RemAdapter {
     );
   }
 
+  private optionalPositiveNumber(value: unknown, fieldName: string): number | undefined {
+    if (value === undefined || value === null) {
+      return undefined;
+    }
+    if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+      throw new Error(`${fieldName} must be a positive number`);
+    }
+    return value;
+  }
+
+  /**
+   * Build a RichTextInterface from typed tokens: plain text, exact Rem
+   * references, http(s) images (optional width/height), http(s) inline links
+   * (`qId`), and language-labelled code. Malformed tokens fail loudly before
+   * any write happens.
+   */
+  private async buildRichTextFromTokens(
+    tokens: RichTextToken[],
+    fieldName: string
+  ): Promise<RichTextInterface> {
+    if (!Array.isArray(tokens) || tokens.length === 0) {
+      throw new Error(`${fieldName} must be a non-empty array of rich text tokens`);
+    }
+    const result: RichTextInterface = [];
+    for (const [index, token] of tokens.entries()) {
+      if (!token || typeof token !== 'object') {
+        throw new Error(`${fieldName}[${index}] must be an object`);
+      }
+      switch (token.type) {
+        case 'text': {
+          if (typeof token.value !== 'string') {
+            throw new Error(`${fieldName}[${index}].value must be a string for text tokens`);
+          }
+          result.push(token.value);
+          break;
+        }
+        case 'rem': {
+          const remId = this.requireNonEmptyString(token.remId, `${fieldName}[${index}].remId`);
+          const target = await this.plugin.rem.findOne(remId);
+          if (!target) {
+            throw new Error(`Reference note not found: ${remId}`);
+          }
+          result.push(...(await this.plugin.richText.rem(remId).value()));
+          break;
+        }
+        case 'image': {
+          const url = this.requireHttpUrl(
+            this.requireString(token.url, `${fieldName}[${index}].url`),
+            `${fieldName}[${index}].url`
+          ).toString();
+          const width = this.optionalPositiveNumber(token.width, `${fieldName}[${index}].width`);
+          const height = this.optionalPositiveNumber(token.height, `${fieldName}[${index}].height`);
+          result.push({
+            i: 'i',
+            url,
+            ...(width !== undefined ? { width } : {}),
+            ...(height !== undefined ? { height } : {}),
+          } as RichTextInterface[number]);
+          break;
+        }
+        case 'link': {
+          const url = this.requireHttpUrl(
+            this.requireString(token.url, `${fieldName}[${index}].url`),
+            `${fieldName}[${index}].url`
+          ).toString();
+          const text =
+            token.value === undefined
+              ? url
+              : this.requireString(token.value, `${fieldName}[${index}].value`);
+          result.push({ i: 'm', text, qId: url } as RichTextInterface[number]);
+          break;
+        }
+        case 'code': {
+          const value = this.requireString(token.value, `${fieldName}[${index}].value`);
+          const language =
+            token.language === undefined
+              ? 'text'
+              : this.requireString(token.language, `${fieldName}[${index}].language`);
+          result.push({ i: 'm', text: value, language } as RichTextInterface[number]);
+          break;
+        }
+        default:
+          throw new Error(
+            `Unsupported rich text token type: ${String((token as { type?: unknown }).type)}`
+          );
+      }
+    }
+    return result;
+  }
+
   private async parseMarkdownWithIdReferenceTokens(markdown: string): Promise<RichTextInterface> {
     const preparedMarkdown = await this.prepareMarkdownIdReferenceTokens(markdown);
     const richText = await this.plugin.richText.parseFromMarkdown(preparedMarkdown.markdown);
-    return await this.replaceIdReferenceTokensInRichText(
-      richText,
-      preparedMarkdown.idReferenceTokens
-    );
+    return await this.replaceMarkdownTokensInRichText(richText, preparedMarkdown);
   }
 
   private async createSingleRemWithPreparedMarkdown(
@@ -2649,7 +3095,7 @@ export class RemAdapter {
       parentId
     );
     if (!rem) throw new Error('Failed to create Rem');
-    await this.applyIdReferenceTokensToRem(rem, preparedMarkdown);
+    await this.applyPreparedMarkdownTokensToRem(rem, preparedMarkdown);
     return rem;
   }
 
@@ -2786,6 +3232,19 @@ export class RemAdapter {
       }
       existingByNormalizedText.set(alias, [aliasRem]);
     }
+  }
+
+  private requireHttpUrl(value: string, fieldName: string): URL {
+    let url: URL;
+    try {
+      url = new URL(value);
+    } catch {
+      throw new Error(`${fieldName} must be a valid http(s) URL`);
+    }
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+      throw new Error(`${fieldName} must be a valid http(s) URL`);
+    }
+    return url;
   }
 
   private requireInsertPosition(value: unknown): InsertChildrenPosition {
@@ -3076,7 +3535,7 @@ export class RemAdapter {
         remId: rem._id,
         idReferenceTokenCount: preparedMarkdown.idReferenceTokens.length,
       });
-      await this.applyIdReferenceTokensToRem(rem, preparedMarkdown);
+      await this.applyPreparedMarkdownTokensToRem(rem, preparedMarkdown);
       this.logDiagnosticTrace(diagnosticTrace, 'id_reference_patch:done', {
         remId: rem._id,
       });
@@ -3888,14 +4347,26 @@ export class RemAdapter {
     const addAliases = this.parseAliases(params.addAliases, 'addAliases');
     const removeAliases = this.parseAliases(params.removeAliases, 'removeAliases');
     this.rejectOverlappingAliasChanges(addAliases, removeAliases);
+    const mergeFromRemId =
+      params.mergeFromRemId === undefined || params.mergeFromRemId === null
+        ? undefined
+        : this.requireString(params.mergeFromRemId, 'mergeFromRemId');
 
+    if (title !== undefined && params.richText !== undefined) {
+      throw new Error('richText and title cannot be used together');
+    }
     if (
       title === undefined &&
       addAliases.length === 0 &&
       removeAliases.length === 0 &&
-      params.highlight === undefined
+      params.highlight === undefined &&
+      mergeFromRemId === undefined &&
+      params.richText === undefined &&
+      params.richTextBack === undefined
     ) {
-      throw new Error('update_note requires title, addAliases, removeAliases, or highlight');
+      throw new Error(
+        'update_note requires title, addAliases, removeAliases, or highlight (or mergeFromRemId, richText, richTextBack)'
+      );
     }
 
     const rem = await this.plugin.rem.findOne(remId);
@@ -3906,26 +4377,58 @@ export class RemAdapter {
 
     const richText =
       title === undefined ? undefined : await this.parseMarkdownWithIdReferenceTokens(title);
+    const tokenRichText =
+      params.richText === undefined
+        ? undefined
+        : await this.buildRichTextFromTokens(params.richText, 'richText');
+    const tokenRichTextBack =
+      params.richTextBack === undefined
+        ? undefined
+        : await this.buildRichTextFromTokens(params.richTextBack, 'richTextBack');
+    const frontRichText = richText ?? tokenRichText;
     const primaryTitle =
-      richText === undefined
+      frontRichText === undefined
         ? (await this.getTitleAndDetail(rem)).title
-        : await this.extractText(richText);
+        : await this.extractText(frontRichText);
 
     await this.runInTransaction(async () => {
-      if (richText !== undefined) {
-        await rem.setText(richText);
+      if (frontRichText !== undefined) {
+        await rem.setText(frontRichText);
+      }
+      if (tokenRichTextBack !== undefined) {
+        await rem.setBackText(tokenRichTextBack);
       }
       await this.updateAliasesOnRem(rem, addAliases, removeAliases, primaryTitle);
       if (params.highlight !== undefined) {
-        const frontRichText = richText ?? rem.text;
-        if (frontRichText) {
-          await rem.setText(this.withHighlight(frontRichText, params.highlight));
+        const frontForHighlight = frontRichText ?? rem.text;
+        if (frontForHighlight) {
+          await rem.setText(this.withHighlight(frontForHighlight, params.highlight));
         }
         if (rem.backText) {
           await rem.setBackText(this.withHighlight(rem.backText, params.highlight));
         }
       }
     });
+
+    if (mergeFromRemId !== undefined) {
+      if (mergeFromRemId === remId) {
+        throw new Error('mergeFromRemId must differ from remId');
+      }
+      const sourceRem = await this.plugin.rem.findOne(mergeFromRemId);
+      if (!sourceRem) {
+        throw new Error(`mergeFromRemId not found: ${mergeFromRemId}`);
+      }
+      try {
+        await rem.mergeAndSetAlias(sourceRem._id);
+      } catch (error) {
+        throw new Error(
+          `mergeAndSetAlias failed (target=${remId}, source=${mergeFromRemId}): ${
+            this.describeError(error).message
+          }`,
+          { cause: error }
+        );
+      }
+    }
 
     if (removeAliases.length > 0) {
       // Some live RemNote builds do not unlink an alias when its Rem is
@@ -4389,6 +4892,959 @@ export class RemAdapter {
     }
 
     return { remId, ...(await this.getControlledRemFeatures(rem)) };
+  }
+
+  /**
+   * Create a portal (or manage Rem inclusion in an existing portal) without
+   * changing the included Rems' hierarchy. `read` also works with writes
+   * disabled.
+   */
+  async managePortal(params: ManagePortalParams): Promise<ManagePortalResult> {
+    const operation = params.operation;
+    if (
+      operation !== 'create' &&
+      operation !== 'add' &&
+      operation !== 'remove' &&
+      operation !== 'read'
+    ) {
+      throw new Error('operation must be one of create, add, remove, read');
+    }
+    if (!this.settings.acceptWriteOperations && operation !== 'read') {
+      throw new Error('Write operations are disabled in Automation Bridge settings');
+    }
+
+    let portal: PluginRem | null | undefined;
+    if (operation === 'create') {
+      portal = await this.plugin.rem.createPortal();
+      if (!portal) throw new Error('Failed to create portal');
+      try {
+        if (params.title !== undefined) {
+          await portal.setText(
+            await this.parseMarkdownWithIdReferenceTokens(this.requireString(params.title, 'title'))
+          );
+        }
+        if (params.parentRemId) {
+          const parent = await this.plugin.rem.findOne(
+            this.requireNonEmptyString(params.parentRemId, 'parentRemId')
+          );
+          if (!parent) {
+            throw new Error(`Parent note not found: ${params.parentRemId}`);
+          }
+          await portal.setParent(parent);
+        }
+      } catch (error) {
+        await portal.remove();
+        throw error;
+      }
+    } else {
+      const portalRemId = this.requireString(params.portalRemId, 'portalRemId');
+      portal = await this.plugin.rem.findOne(portalRemId);
+      if (!portal || portal.type !== RemType.PORTAL) {
+        throw new Error(`Portal not found: ${portalRemId}`);
+      }
+    }
+
+    if (operation === 'add' || operation === 'remove') {
+      const remId = this.requireString(params.remId, 'remId');
+      const rem = await this.plugin.rem.findOne(remId);
+      if (!rem) throw new Error(`Note not found: ${remId}`);
+      if (operation === 'add') await rem.addToPortal(portal);
+      else await rem.removeFromPortal(portal);
+    }
+
+    const included = await portal.getPortalDirectlyIncludedRem();
+    const includeList = Array.isArray(included) ? included : [];
+    const getPortalType = (portal as unknown as { getPortalType?: () => Promise<unknown> })
+      .getPortalType;
+    const portalType =
+      typeof getPortalType === 'function'
+        ? String((await getPortalType.call(portal)) ?? 'portal')
+        : 'portal';
+    return {
+      portalRemId: portal._id,
+      portalType,
+      includedRems: await Promise.all(
+        includeList.map(async (rem) => ({
+          remId: rem._id,
+          title: (await this.getTitleAndDetail(rem)).title,
+        }))
+      ),
+    };
+  }
+
+  /**
+   * Create an Advanced Table: a tag Rem, the table Rem, and text-compatible
+   * property children. Requested column types are reported honestly via
+   * `typeApplied` (RemNote assigns property types from the created property;
+   * requested non-text types are reported as not applied).
+   */
+  async createTable(params: CreateTableParams): Promise<CreateTableResult> {
+    if (!this.settings.acceptWriteOperations) {
+      throw new Error('Write operations are disabled in Automation Bridge settings');
+    }
+
+    const title = this.requireString(params.title, 'title');
+    if (!Array.isArray(params.columns) || params.columns.length === 0) {
+      throw new Error('columns must contain at least one property definition');
+    }
+    const parent = params.parentRemId
+      ? await this.plugin.rem.findOne(this.requireNonEmptyString(params.parentRemId, 'parentRemId'))
+      : undefined;
+    if (params.parentRemId && !parent) {
+      throw new Error(`Parent note not found: ${params.parentRemId}`);
+    }
+
+    const tag = await this.plugin.rem.createRem();
+    if (!tag) throw new Error('Failed to create table tag');
+    try {
+      await tag.setText(await this.parseMarkdownWithIdReferenceTokens(title));
+      if (parent) await tag.setParent(parent);
+      const table = await this.plugin.rem.createTable(tag);
+      if (!table) throw new Error('Failed to create table');
+      if (parent) await table.setParent(parent);
+      const columns: CreateTableResult['columns'] = [];
+      for (const definition of params.columns) {
+        if (!definition || typeof definition !== 'object') {
+          throw new Error('each column definition must be an object with a name');
+        }
+        const name = this.requireString(definition.name, 'column name');
+        if (!name.trim()) {
+          throw new Error('column name must be a non-empty string');
+        }
+        const property = await this.plugin.rem.createRem();
+        if (!property) throw new Error(`Failed to create table property: ${name}`);
+        await property.setText([name]);
+        await property.setIsProperty(true);
+        await property.setParent(tag);
+        const actualType = String((await property.getPropertyType()) ?? 'text');
+        const requestedType = definition.type ?? 'text';
+        columns.push({
+          propertyId: property._id,
+          name,
+          requestedType,
+          actualType,
+          typeApplied: requestedType === actualType || requestedType === 'text',
+        });
+      }
+      return { tableRemId: table._id, tagRemId: tag._id, title, columns };
+    } catch (error) {
+      await tag.remove();
+      throw error;
+    }
+  }
+
+  /**
+   * Create a row for an Advanced Table: a Rem tagged with the table, with
+   * optional initial tag property values. Property IDs are validated against
+   * the table's property children before writing.
+   */
+  async createTableRow(params: CreateTableRowParams): Promise<CreateTableRowResult> {
+    if (!this.settings.acceptWriteOperations) {
+      throw new Error('Write operations are disabled in Automation Bridge settings');
+    }
+
+    const tableRemId = this.requireString(params.tableRemId, 'tableRemId');
+    const table = await this.plugin.rem.findOne(tableRemId);
+    if (!table) throw new Error(`Table not found: ${tableRemId}`);
+    const isTable =
+      typeof (table as unknown as { isTable?: () => Promise<unknown> }).isTable === 'function'
+        ? Boolean(await table.isTable())
+        : false;
+    const properties = await this.getTablePropertyChildren(table);
+    if (!isTable && properties.length === 0) {
+      throw new Error(`Table not found: ${tableRemId}`);
+    }
+    const parent = params.parentRemId
+      ? await this.plugin.rem.findOne(this.requireNonEmptyString(params.parentRemId, 'parentRemId'))
+      : undefined;
+    if (params.parentRemId && !parent) {
+      throw new Error(`Parent note not found: ${params.parentRemId}`);
+    }
+    const title = this.requireString(params.title, 'title');
+    const values = params.values ?? {};
+    const validPropertyIds = new Set(properties.map((property) => property._id));
+    if (properties.length > 0) {
+      for (const propertyId of Object.keys(values)) {
+        if (!validPropertyIds.has(propertyId)) {
+          throw new Error(`Property ${propertyId} is not a property child of table ${tableRemId}`);
+        }
+      }
+    }
+
+    const row = await this.plugin.rem.createRem();
+    if (!row) throw new Error('Failed to create table row');
+    try {
+      await row.setText(await this.parseMarkdownWithIdReferenceTokens(title));
+      if (parent) await row.setParent(parent);
+      await row.addTag(tableRemId);
+      const propertyIds: string[] = [];
+      for (const [propertyId, value] of Object.entries(values)) {
+        const normalized = await this.normalizeSetPropertyValue(value);
+        await row.setTagPropertyValue(propertyId, normalized.richText);
+        propertyIds.push(propertyId);
+      }
+      return { remId: row._id, tableRemId, title, propertyIds };
+    } catch (error) {
+      await row.remove();
+      throw error;
+    }
+  }
+
+  /**
+   * Create a RemNote-managed external link Rem (URL Rem with an optional link
+   * title), optionally nested under a parent. Only http(s) URLs are accepted.
+   */
+  async createLinkRem(params: CreateLinkRemParams): Promise<CreateLinkRemResult> {
+    if (!this.settings.acceptWriteOperations) {
+      throw new Error('Write operations are disabled in Automation Bridge settings');
+    }
+
+    const url = this.requireHttpUrl(this.requireString(params.url, 'url'), 'url').toString();
+    const parent = params.parentRemId
+      ? await this.plugin.rem.findOne(this.requireNonEmptyString(params.parentRemId, 'parentRemId'))
+      : undefined;
+    if (params.parentRemId && !parent) {
+      throw new Error(`Parent note not found: ${params.parentRemId}`);
+    }
+    const rem = await this.plugin.rem.createLinkRem(url, false);
+    if (!rem) throw new Error('Failed to create external link Rem');
+    if (params.title !== undefined) {
+      const title = this.requireString(params.title, 'title');
+      if (title) {
+        await rem.setText([title]);
+        await rem.setPowerupProperty(BuiltInPowerupCodes.Link, 'Title', [title]);
+      }
+    }
+    if (parent) await rem.setParent(parent);
+    return {
+      remId: rem._id,
+      title: (await this.getTitleAndDetail(rem)).title,
+      url,
+    };
+  }
+
+  private remHasCardData(rem: PluginRem): boolean {
+    if (rem.backText && rem.backText.length > 0) {
+      return true;
+    }
+    const parts: unknown[] = [...((rem.text ?? []) as unknown[])];
+    return parts.some(
+      (part) =>
+        Boolean(part) &&
+        typeof part === 'object' &&
+        ('cId' in (part as Record<string, unknown>) ||
+          'blocks' in (part as Record<string, unknown>))
+    );
+  }
+
+  private sizeImageElements(
+    richText: RichTextInterface,
+    width: number,
+    height?: number
+  ): { richText: RichTextInterface; resized: Array<{ width: number; height?: number }> } {
+    const resized: Array<{ width: number; height?: number }> = [];
+    const next = richText.map((element) => {
+      if (!element || typeof element !== 'object') return element;
+      const record = element as Record<string, unknown>;
+      if (record.i !== 'i') return element;
+      const copy: Record<string, unknown> = { ...record, width };
+      let resolvedHeight: number | undefined;
+      if (height !== undefined) {
+        copy.height = height;
+        resolvedHeight = height;
+      } else if (
+        typeof record.width === 'number' &&
+        record.width > 0 &&
+        typeof record.height === 'number' &&
+        record.height > 0
+      ) {
+        resolvedHeight = (record.height * width) / record.width;
+        copy.height = resolvedHeight;
+      } else {
+        delete copy.height;
+      }
+      delete copy.percent;
+      resized.push({
+        width,
+        ...(resolvedHeight !== undefined ? { height: resolvedHeight } : {}),
+      });
+      return copy;
+    }) as RichTextInterface;
+    return { richText: next, resized };
+  }
+
+  private async getDescendantsInDocumentOrder(rem: PluginRem): Promise<PluginRem[]> {
+    const getDescendants = (rem as unknown as { getDescendants?: () => Promise<PluginRem[]> })
+      .getDescendants;
+    if (typeof getDescendants === 'function') {
+      const descendants = await getDescendants.call(rem);
+      return Array.isArray(descendants) ? descendants : [];
+    }
+    const result: PluginRem[] = [];
+    const visit = async (parent: PluginRem): Promise<void> => {
+      const children = await parent.getChildrenRem();
+      for (const child of children) {
+        result.push(child);
+        await visit(child);
+      }
+    };
+    await visit(rem);
+    return result;
+  }
+
+  /**
+   * Replace a non-card Rem's text with validated raw rich-text elements
+   * (multi-line plain strings and formatted text elements with bold, italic,
+   * underline, code, highlight, text colour, super/subscript, and http(s)
+   * link). Refuses Rems holding flashcard data (backText, cloze, occlusion).
+   */
+  async setRichText(params: SetRichTextParams): Promise<SetRichTextResult> {
+    if (!this.settings.acceptWriteOperations) {
+      throw new Error('Write operations are disabled in Automation Bridge settings');
+    }
+    const remId = this.requireString(params.remId, 'remId');
+    const rem = await this.plugin.rem.findOne(remId);
+    if (!rem) {
+      throw new Error(`Note not found: ${remId}`);
+    }
+    if (this.remHasCardData(rem)) {
+      throw new Error(
+        'Refused: rem holds flashcard data (back text, cloze, or occlusion); set_rich_text would rewrite card content.'
+      );
+    }
+    if (!Array.isArray(params.richText) || params.richText.length === 0) {
+      throw new Error('richText must be a non-empty array of strings or raw text elements');
+    }
+
+    const allowedKeys = new Set([
+      'i',
+      'text',
+      'b',
+      'l',
+      'u',
+      'code',
+      'sup',
+      'sub',
+      'h',
+      'tc',
+      'url',
+      'language',
+    ]);
+    const normalized: RichTextInterface = [];
+    for (const [index, element] of params.richText.entries()) {
+      if (typeof element === 'string') {
+        normalized.push(element);
+        continue;
+      }
+      if (!element || typeof element !== 'object' || Array.isArray(element)) {
+        throw new Error(`richText[${index}] must be a string or a raw text element object`);
+      }
+      const record = element as unknown as Record<string, unknown>;
+      if (record.i !== 'm') {
+        throw new Error(`richText[${index}].i must be 'm' (only text elements are accepted)`);
+      }
+      if (typeof record.text !== 'string') {
+        throw new Error(`richText[${index}].text must be a string`);
+      }
+      for (const key of Object.keys(record)) {
+        if (!allowedKeys.has(key)) {
+          throw new Error(`richText[${index}] has unsupported field: ${key}`);
+        }
+      }
+      for (const flag of ['b', 'l', 'u', 'code', 'sup', 'sub']) {
+        if (record[flag] !== undefined && typeof record[flag] !== 'boolean') {
+          throw new Error(`richText[${index}].${flag} must be a boolean`);
+        }
+      }
+      for (const colorField of ['h', 'tc']) {
+        const value = record[colorField];
+        if (value !== undefined && typeof value !== 'string' && typeof value !== 'number') {
+          throw new Error(`richText[${index}].${colorField} must be a string or number`);
+        }
+      }
+      if (record.url !== undefined) {
+        this.requireHttpUrl(
+          this.requireString(record.url, `richText[${index}].url`),
+          `richText[${index}].url`
+        );
+      }
+      if (record.language !== undefined && typeof record.language !== 'string') {
+        throw new Error(`richText[${index}].language must be a string`);
+      }
+      normalized.push({ ...record } as unknown as RichTextInterface[number]);
+    }
+
+    await rem.setText(normalized);
+    const refreshed = (await this.plugin.rem.findOne(remId)) ?? rem;
+    return {
+      remId,
+      title: (await this.getTitleAndDetail(refreshed)).title,
+      elementCount: normalized.length,
+    };
+  }
+
+  /**
+   * Set image display geometry. `scope: "rem"` resizes images in one Rem's
+   * text or backText field; `scope: "descendants"` assigns widths in document
+   * order to descendants whose first text image has no width yet, skipping
+   * card-data Rems. Non-image rich-text elements are preserved untouched.
+   */
+  async setImageSize(params: SetImageSizeParams): Promise<SetImageSizeResult> {
+    if (!this.settings.acceptWriteOperations) {
+      throw new Error('Write operations are disabled in Automation Bridge settings');
+    }
+    const remId = this.requireString(params.remId, 'remId');
+    const scope = params.scope ?? 'rem';
+    if (scope !== 'rem' && scope !== 'descendants') {
+      throw new Error('scope must be one of rem, descendants');
+    }
+    const rem = await this.plugin.rem.findOne(remId);
+    if (!rem) {
+      throw new Error(`Note not found: ${remId}`);
+    }
+
+    if (scope === 'descendants') {
+      if (params.width !== undefined || params.height !== undefined || params.field !== undefined) {
+        throw new Error(
+          'scope "descendants" accepts widths only; do not pass field, width, or height'
+        );
+      }
+      if (!Array.isArray(params.widths) || params.widths.length === 0) {
+        throw new Error(
+          'widths must be a non-empty array of positive numbers for scope "descendants"'
+        );
+      }
+      const remaining = params.widths.map((value, index) => {
+        const parsed = this.optionalPositiveNumber(value, `widths[${index}]`);
+        if (parsed === undefined) {
+          throw new Error(`widths[${index}] must be a positive number`);
+        }
+        return parsed;
+      });
+      const descendants = await this.getDescendantsInDocumentOrder(rem);
+      const items: SetImageSizeItem[] = [];
+      let widthCursor = 0;
+      for (const descendant of descendants) {
+        if (widthCursor >= remaining.length) break;
+        if (this.remHasCardData(descendant)) continue;
+        const text = (descendant.text ?? []) as RichTextInterface;
+        const firstImage = text.find(
+          (el) => el && typeof el === 'object' && (el as { i?: unknown }).i === 'i'
+        ) as { width?: unknown } | undefined;
+        if (!firstImage || (typeof firstImage.width === 'number' && firstImage.width > 0)) {
+          continue;
+        }
+        const width = remaining[widthCursor++];
+        const { richText, resized } = this.sizeImageElements(text, width);
+        if (resized.length === 0) continue;
+        await descendant.setText(richText);
+        items.push({ remId: descendant._id, ...resized[0] });
+      }
+      return { remId, scope, imagesResized: items.length, items };
+    }
+
+    if (params.widths !== undefined) {
+      throw new Error('widths is only valid with scope "descendants"');
+    }
+    const field = params.field ?? 'text';
+    if (field !== 'text' && field !== 'backText') {
+      throw new Error('field must be either text or backText');
+    }
+    const width = this.optionalPositiveNumber(params.width, 'width');
+    if (width === undefined) {
+      throw new Error('width must be a positive number');
+    }
+    const height = this.optionalPositiveNumber(params.height, 'height');
+    const fieldText = (rem[field] ?? []) as RichTextInterface;
+    const { richText, resized } = this.sizeImageElements(fieldText, width, height);
+    if (resized.length === 0) {
+      return { remId, scope, imagesResized: 0, items: [] };
+    }
+    if (field === 'text') {
+      await rem.setText(richText);
+    } else {
+      await rem.setBackText(richText);
+    }
+    return {
+      remId,
+      scope,
+      imagesResized: resized.length,
+      items: resized.map((item) => ({ remId, ...item })),
+    };
+  }
+
+  /** Set or clear a Rem's heading font size (H1/H2/H3, or null to clear). */
+  async setFontSize(params: SetFontSizeParams): Promise<SetFontSizeResult> {
+    if (!this.settings.acceptWriteOperations) {
+      throw new Error('Write operations are disabled in Automation Bridge settings');
+    }
+    const remId = this.requireString(params.remId, 'remId');
+    const size = params.size;
+    if (size !== null && size !== 'H1' && size !== 'H2' && size !== 'H3') {
+      throw new Error('size must be one of H1, H2, H3, or null');
+    }
+    const rem = await this.plugin.rem.findOne(remId);
+    if (!rem) {
+      throw new Error(`Note not found: ${remId}`);
+    }
+    const setFontSize = (
+      rem as unknown as {
+        setFontSize?: (fontSize: 'H1' | 'H2' | 'H3' | undefined) => Promise<void>;
+      }
+    ).setFontSize;
+    if (typeof setFontSize !== 'function') {
+      throw new Error('Font size updates are unsupported by the current RemNote SDK');
+    }
+    await setFontSize.call(rem, size ?? undefined);
+    const getFontSize = (
+      rem as unknown as { getFontSize?: () => Promise<'H1' | 'H2' | 'H3' | undefined> }
+    ).getFontSize;
+    const actual =
+      typeof getFontSize === 'function' ? ((await getFontSize.call(rem)) ?? null) : size;
+    return {
+      remId,
+      title: (await this.getTitleAndDetail(rem)).title,
+      fontSize: actual,
+    };
+  }
+
+  /** Add an existing Rem (e.g. a PDF) as a source of another Rem. */
+  async addSource(params: AddSourceParams): Promise<AddSourceResult> {
+    if (!this.settings.acceptWriteOperations) {
+      throw new Error('Write operations are disabled in Automation Bridge settings');
+    }
+    const remId = this.requireString(params.remId, 'remId');
+    const sourceRemId = this.requireString(params.sourceRemId, 'sourceRemId');
+    if (remId === sourceRemId) {
+      throw new Error('Cannot add a note as its own source');
+    }
+    const [rem, sourceRem] = await Promise.all([
+      this.plugin.rem.findOne(remId),
+      this.plugin.rem.findOne(sourceRemId),
+    ]);
+    if (!rem) {
+      throw new Error(`Note not found: ${remId}`);
+    }
+    if (!sourceRem) {
+      throw new Error(`Source note not found: ${sourceRemId}`);
+    }
+    await rem.addSource(sourceRem);
+    const getSources = (rem as unknown as { getSources?: () => Promise<PluginRem[]> }).getSources;
+    const sourceRems = typeof getSources === 'function' ? await getSources.call(rem) : [];
+    const sources = await Promise.all(
+      (Array.isArray(sourceRems) ? sourceRems : []).map(async (source) => ({
+        remId: source._id,
+        title: (await this.getTitleAndDetail(source)).title,
+      }))
+    );
+    return { remId, sourceRemId, sources };
+  }
+
+  private summarizeQueryCard(
+    rawCard: unknown,
+    fallbackRemId: string
+  ): { info: QueryCardsCardInfo; history: QueryCardsHistoryEntry[] | null } {
+    const card = (rawCard ?? {}) as {
+      _id?: string;
+      remId?: string;
+      type?: unknown;
+      createdAt?: number;
+      lastRepetitionTime?: number;
+      nextRepetitionTime?: number;
+      timesWrongInRow?: number;
+      repetitionHistory?: Array<{
+        date?: number;
+        score?: number;
+        responseTime?: number;
+        scheduled?: number;
+        isCram?: boolean;
+      }>;
+    };
+    const events = Array.isArray(card.repetitionHistory) ? card.repetitionHistory : undefined;
+    const ratedScores = new Set([0, 0.5, 1, 1.5]);
+    const knownScores = new Set([0, 0.5, 1, 1.5, 0.01, 2, 3, 4, 5]);
+    const rated = (events ?? []).filter(
+      (event) => typeof event.score === 'number' && ratedScores.has(event.score)
+    );
+    const incomplete =
+      events === undefined ||
+      events.some((event) => typeof event.score !== 'number' || !knownScores.has(event.score));
+    const inferredNew =
+      !events &&
+      Boolean(card.createdAt) &&
+      card.createdAt === card.nextRepetitionTime &&
+      !card.lastRepetitionTime &&
+      !card.timesWrongInRow;
+    const reviewed: boolean | null =
+      rated.length > 0
+        ? true
+        : inferredNew
+          ? false
+          : incomplete || card.lastRepetitionTime
+            ? null
+            : false;
+    const type =
+      typeof card.type === 'string'
+        ? card.type
+        : card.type && typeof card.type === 'object' && 'clozeId' in card.type
+          ? `cloze:${String((card.type as { clozeId?: unknown }).clozeId)}`
+          : 'unknown';
+    const info: QueryCardsCardInfo = {
+      cardId: card._id ?? '',
+      remId: card.remId ?? fallbackRemId,
+      type,
+      ...(card.createdAt !== undefined ? { createdAt: card.createdAt } : {}),
+      ...(card.lastRepetitionTime !== undefined
+        ? { lastRepetitionTime: card.lastRepetitionTime }
+        : {}),
+      ...(card.nextRepetitionTime !== undefined
+        ? { nextRepetitionTime: card.nextRepetitionTime }
+        : {}),
+      ...(card.timesWrongInRow !== undefined ? { timesWrongInRow: card.timesWrongInRow } : {}),
+      reviewed,
+      repetitions: events === undefined ? null : rated.length,
+      historyIncomplete: incomplete,
+    };
+    const history = events
+      ? events.map((event) => ({
+          ...(event.date !== undefined ? { date: event.date } : {}),
+          ...(event.score !== undefined ? { score: event.score } : {}),
+          ...(event.scheduled !== undefined ? { scheduled: event.scheduled } : {}),
+          ...(event.responseTime !== undefined ? { responseTime: event.responseTime } : {}),
+          ...(event.isCram !== undefined ? { isCram: event.isCram } : {}),
+        }))
+      : null;
+    return { info, history };
+  }
+
+  private computeQueryCardsStudyState(
+    cards: QueryCardsCardInfo[]
+  ): QueryCardsStudyState | undefined {
+    if (cards.length === 0) return undefined;
+    const statuses = cards.map((card) => card.reviewed);
+    if (statuses.includes(null)) return 'unknown';
+    if (statuses.every(Boolean)) return 'reviewed';
+    if (statuses.some(Boolean)) return 'mixed';
+    return 'new';
+  }
+
+  private async getQueryCardsMarks(rem: PluginRem, tags: TagInfo[]): Promise<QueryCardsMarks> {
+    const record = rem as unknown as Record<string, unknown>;
+    const hasPowerup = async (code: BuiltInPowerupCodes): Promise<boolean> =>
+      typeof record.hasPowerup === 'function' ? Boolean(await rem.hasPowerup(code)) : false;
+    const [isCardItem, extraCardDetail, disabled, autoSort, multipleChoice, typeAnswer, listItem] =
+      await Promise.all([
+        typeof record.isCardItem === 'function' ? rem.isCardItem() : Promise.resolve(false),
+        hasPowerup(BuiltInPowerupCodes.ExtraCardDetail),
+        hasPowerup(BuiltInPowerupCodes.DisableCards),
+        hasPowerup(BuiltInPowerupCodes.AutoSort),
+        hasPowerup(BuiltInPowerupCodes.MultipleChoice),
+        hasPowerup(BuiltInPowerupCodes.TypeInAnswer),
+        typeof record.isListItem === 'function' ? rem.isListItem() : Promise.resolve(false),
+      ]);
+    return {
+      isCardItem,
+      extraCardDetail,
+      legacyExtraCardDetail: tags.some(
+        (tag) => tag.name.trim().toLowerCase() === 'extra card detail'
+      ),
+      disabled,
+      autoSort,
+      listItem,
+      multipleChoice,
+      typeAnswer,
+    };
+  }
+
+  private matchesQueryCardsMark(mark: QueryCardsMark, marks: QueryCardsMarks): boolean {
+    switch (mark) {
+      case 'extra':
+        return marks.extraCardDetail;
+      case 'legacy':
+        return marks.legacyExtraCardDetail;
+      case 'answer':
+        return marks.isCardItem;
+      case 'disabled':
+        return marks.disabled;
+      case 'multipleChoice':
+        return marks.multipleChoice;
+      case 'typeAnswer':
+        return marks.typeAnswer;
+      case 'list':
+        return marks.listItem;
+      case 'autoSort':
+        return marks.autoSort;
+      default:
+        return false;
+    }
+  }
+
+  private async collectQueryCardsCandidates(
+    rootRemId: string | undefined,
+    tagRemId: string | undefined,
+    scope: QueryCardsScope
+  ): Promise<PluginRem[]> {
+    if (tagRemId !== undefined) {
+      const tagRem = await this.plugin.rem.findOne(tagRemId);
+      if (!tagRem) {
+        throw new Error(`Tag not found: ${tagRemId}`);
+      }
+      const taggedRem = (tagRem as unknown as { taggedRem?: () => Promise<PluginRem[]> }).taggedRem;
+      if (typeof taggedRem !== 'function') return [];
+      const rows = await taggedRem.call(tagRem);
+      return Array.isArray(rows) ? rows : [];
+    }
+    if (rootRemId === undefined) {
+      throw new Error('query_cards requires rootRemId or tagRemId');
+    }
+    const root = await this.plugin.rem.findOne(rootRemId);
+    if (!root) {
+      throw new Error(`Note not found: ${rootRemId}`);
+    }
+    if (scope === 'self') return [root];
+    if (scope === 'children') {
+      const children = await root.getChildrenRem();
+      return Array.isArray(children) ? children : [];
+    }
+    const result: PluginRem[] = [];
+    const visit = async (rem: PluginRem): Promise<void> => {
+      result.push(rem);
+      const children = await rem.getChildrenRem();
+      for (const child of children) {
+        await visit(child);
+      }
+    };
+    await visit(root);
+    return result;
+  }
+
+  /**
+   * Inspect flashcard progress and Rem card markers under a root Rem (or
+   * directly tagged Rems of a tag): card IDs, types, repetition history
+   * (optionally), due/last/wrong timestamps, study state
+   * (reviewed/new/mixed/unknown), real-vs-legacy Extra Card Detail marks, and
+   * field selection with cursor paging. Read-only; never grades cards.
+   */
+  async queryCards(params: QueryCardsParams): Promise<QueryCardsResult> {
+    const limit = params.limit ?? 50;
+    if (!Number.isInteger(limit) || limit < 1 || limit > 150) {
+      throw new Error('limit must be an integer between 1 and 150');
+    }
+    if (params.cursor !== undefined) {
+      if (
+        params.rootRemId !== undefined ||
+        params.tagRemId !== undefined ||
+        params.scope !== undefined ||
+        params.study !== undefined ||
+        params.mark !== undefined ||
+        params.contains !== undefined ||
+        params.fields !== undefined
+      ) {
+        throw new Error('When cursor is provided, pass only cursor and optional limit');
+      }
+      this.pruneExpiredSearchSnapshots();
+      const parsed = this.parseQueryCardsCursor(params.cursor);
+      const snapshot = this.queryCardsSnapshots.get(parsed.snapshotId);
+      if (!snapshot) {
+        throw new Error('Query cards cursor expired or not found; rerun query_cards');
+      }
+      snapshot.lastAccessedAt = Date.now();
+      const page = snapshot.entries.slice(parsed.offset, parsed.offset + limit);
+      const nextOffset = parsed.offset + limit;
+      const nextCursor =
+        nextOffset < snapshot.entries.length
+          ? this.createQueryCardsCursor(snapshot, nextOffset)
+          : undefined;
+      return {
+        results: page,
+        hasMore: nextCursor !== undefined,
+        ...(nextCursor ? { nextCursor } : {}),
+        scanned: snapshot.scanned,
+        totalResults: snapshot.entries.length,
+      };
+    }
+
+    if ((params.rootRemId === undefined) === (params.tagRemId === undefined)) {
+      throw new Error('query_cards requires exactly one of rootRemId or tagRemId');
+    }
+    const rootRemId =
+      params.rootRemId === undefined
+        ? undefined
+        : this.requireNonEmptyString(params.rootRemId, 'rootRemId');
+    const tagRemId =
+      params.tagRemId === undefined
+        ? undefined
+        : this.requireNonEmptyString(params.tagRemId, 'tagRemId');
+    const scope = params.scope ?? 'tree';
+    if (!QUERY_CARDS_SCOPE_VALUES.includes(scope)) {
+      throw new Error('scope must be one of tree, children, self');
+    }
+    if (params.study !== undefined && !QUERY_CARDS_STUDY_VALUES.includes(params.study)) {
+      throw new Error('study must be one of reviewed, new, mixed, unknown');
+    }
+    if (params.mark !== undefined && !QUERY_CARDS_MARK_VALUES.includes(params.mark)) {
+      throw new Error(
+        'mark must be one of extra, legacy, answer, disabled, multipleChoice, typeAnswer, list, autoSort'
+      );
+    }
+    if (params.contains !== undefined && typeof params.contains !== 'string') {
+      throw new Error('contains must be a string');
+    }
+    const fields = params.fields ?? QUERY_CARDS_DEFAULT_FIELDS;
+    if (!Array.isArray(fields) || fields.length === 0) {
+      throw new Error('fields must be a non-empty array');
+    }
+    for (const field of fields) {
+      if (!QUERY_CARDS_FIELD_VALUES.includes(field)) {
+        throw new Error(`Unsupported field: ${String(field)}`);
+      }
+    }
+    const fieldSet = new Set<QueryCardsField>(fields);
+    const studyFilter = params.study;
+    const markFilter = params.mark;
+    const contains = params.contains;
+    const needsTitleDetail =
+      fieldSet.has('title') ||
+      fieldSet.has('headline') ||
+      fieldSet.has('back') ||
+      contains !== undefined;
+    const needsCards =
+      fieldSet.has('cards') ||
+      fieldSet.has('history') ||
+      fieldSet.has('study') ||
+      studyFilter !== undefined;
+    const needsTags = fieldSet.has('tags') || markFilter !== undefined;
+    const needsMarks = fieldSet.has('marks') || markFilter !== undefined;
+    const needsHeadline = fieldSet.has('headline');
+    const needsRemType = fieldSet.has('remType') || needsHeadline;
+
+    const tagNameCache: TagNameCache = new Map();
+    const candidates = await this.collectQueryCardsCandidates(rootRemId, tagRemId, scope);
+    const results: QueryCardsResultItem[] = [];
+
+    for (const rem of candidates) {
+      const titleDetail = needsTitleDetail ? await this.getTitleAndDetail(rem) : undefined;
+      if (
+        contains !== undefined &&
+        !(titleDetail?.title ?? '').toLowerCase().includes(contains.toLowerCase())
+      ) {
+        continue;
+      }
+
+      let cards: QueryCardsCardInfo[] | undefined;
+      let history: QueryCardsResultItem['history'];
+      let study: QueryCardsStudyState | undefined;
+      if (needsCards) {
+        const getCards = (rem as unknown as { getCards?: () => Promise<unknown[]> }).getCards;
+        const rawCards = typeof getCards === 'function' ? await getCards.call(rem) : [];
+        const summaries = (Array.isArray(rawCards) ? rawCards : []).map((card) =>
+          this.summarizeQueryCard(card, rem._id)
+        );
+        cards = summaries.map((summary) => summary.info);
+        study = this.computeQueryCardsStudyState(cards);
+        if (fieldSet.has('history')) {
+          history = summaries.map((summary) => ({
+            cardId: summary.info.cardId,
+            repetitionHistory: summary.history,
+          }));
+        }
+      }
+
+      if (studyFilter !== undefined && study !== studyFilter) {
+        continue;
+      }
+
+      let tags: TagInfo[] | undefined;
+      if (needsTags) {
+        tags = await this.getTags(rem, tagNameCache);
+      }
+      let marks: QueryCardsMarks | undefined;
+      if (needsMarks) {
+        marks = await this.getQueryCardsMarks(rem, tags ?? []);
+        if (markFilter !== undefined && !this.matchesQueryCardsMark(markFilter, marks)) {
+          continue;
+        }
+      }
+
+      let remType: RemClassification | undefined;
+      if (needsRemType) {
+        remType = await this.classifyRem(rem);
+      }
+
+      const item: QueryCardsResultItem = { remId: rem._id };
+      if (fieldSet.has('title') && titleDetail) {
+        item.title = titleDetail.title;
+      }
+      if (needsHeadline && titleDetail && remType) {
+        item.headline = this.formatHeadline(titleDetail.title, titleDetail.detail, remType);
+      }
+      if (fieldSet.has('back') && titleDetail?.detail) {
+        item.back = titleDetail.detail;
+      }
+      if (fieldSet.has('cardDirection')) {
+        const cardDirection = rem.backText
+          ? this.mapCardDirection(await rem.getPracticeDirection())
+          : undefined;
+        if (cardDirection) item.cardDirection = cardDirection;
+      }
+      if (fieldSet.has('study') && study !== undefined) {
+        item.study = study;
+      }
+      if (fieldSet.has('cards') && cards !== undefined) {
+        item.cards = cards;
+      }
+      if (history !== undefined) {
+        item.history = history;
+      }
+      if (fieldSet.has('marks') && marks !== undefined) {
+        item.marks = marks;
+      }
+      if (fieldSet.has('tags') && tags !== undefined) {
+        item.tags = tags;
+      }
+      if (fieldSet.has('path')) {
+        const path: string[] = [];
+        const seen = new Set<string>([rem._id]);
+        let current = await this.getParentRem(rem);
+        while (current && !seen.has(current._id) && path.length < 50) {
+          seen.add(current._id);
+          path.unshift((await this.getTitleAndDetail(current)).title);
+          current = await this.getParentRem(current);
+        }
+        item.path = path;
+      }
+      if (fieldSet.has('document')) {
+        item.document = await rem.isDocument();
+      }
+      if (fieldSet.has('remType') && remType !== undefined) {
+        item.remType = remType;
+      }
+      results.push(item);
+    }
+
+    const now = Date.now();
+    const page = results.slice(0, limit);
+    let nextCursor: string | undefined;
+    if (results.length > limit) {
+      const snapshot: QueryCardsSnapshot = {
+        id: this.createSearchSnapshotId(),
+        entries: results,
+        scanned: candidates.length,
+        createdAt: now,
+        lastAccessedAt: now,
+      };
+      this.pruneExpiredSearchSnapshots();
+      this.queryCardsSnapshots.set(snapshot.id, snapshot);
+      this.enforceSearchSnapshotLimit();
+      nextCursor = this.createQueryCardsCursor(snapshot, limit);
+    }
+    return {
+      results: page,
+      hasMore: nextCursor !== undefined,
+      ...(nextCursor ? { nextCursor } : {}),
+      scanned: candidates.length,
+      totalResults: results.length,
+    };
   }
 
   async setProperty(params: SetPropertyParams): Promise<SetPropertyResult> {

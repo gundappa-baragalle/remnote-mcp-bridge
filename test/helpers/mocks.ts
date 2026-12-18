@@ -110,9 +110,15 @@ export class MockRem {
   private _propertyType: string | undefined;
   private _tagPropertyValues = new Map<string, RichTextInterface>();
   private _isTable = false;
+  private _portalIncluded: MockRem[] = [];
   private _isPowerup = false;
   private _isQuote = false;
   private _isListItem = false;
+  private _isCardItem = false;
+  private _cards: unknown[] = [];
+  private _fontSize: 'H1' | 'H2' | 'H3' | undefined;
+  private _sources: MockRem[] = [];
+  private _mergedFrom: string[] = [];
   private _powerupProperties = new Map<string, RichTextInterface>();
   private _powerupPropertyRems = new Map<string, MockRem>();
 
@@ -263,6 +269,49 @@ export class MockRem {
     this._isListItem = val;
   }
 
+  async isCardItem(): Promise<boolean> {
+    return this._isCardItem;
+  }
+
+  async setIsCardItem(val: boolean): Promise<void> {
+    this._isCardItem = val;
+  }
+
+  /** Configure card data returned by getCards() (raw card-like objects). */
+  setCardsMock(cards: unknown[]): void {
+    this._cards = cards;
+  }
+
+  async getCards(): Promise<unknown[]> {
+    return this._cards;
+  }
+
+  async setFontSize(fontSize: 'H1' | 'H2' | 'H3' | undefined): Promise<void> {
+    this._fontSize = fontSize;
+  }
+
+  async getFontSize(): Promise<'H1' | 'H2' | 'H3' | undefined> {
+    return this._fontSize;
+  }
+
+  async addSource(source: MockRem | string): Promise<void> {
+    if (typeof source !== 'string' && !this._sources.includes(source)) {
+      this._sources.push(source);
+    }
+  }
+
+  async getSources(): Promise<MockRem[]> {
+    return this._sources;
+  }
+
+  async mergeAndSetAlias(source: MockRem | string): Promise<void> {
+    this._mergedFrom.push(typeof source === 'string' ? source : source._id);
+  }
+
+  getMergedFrom(): string[] {
+    return this._mergedFrom;
+  }
+
   async getDescendants(): Promise<MockRem[]> {
     const result: MockRem[] = [];
     const queue = [...this.children];
@@ -340,6 +389,28 @@ export class MockRem {
 
   async isTable(): Promise<boolean> {
     return this._isTable;
+  }
+
+  async setIsProperty(isProperty: boolean): Promise<void> {
+    this._isProperty = isProperty;
+  }
+
+  async addToPortal(portal: MockRem): Promise<void> {
+    if (!portal._portalIncluded.includes(this)) {
+      portal._portalIncluded.push(this);
+    }
+  }
+
+  async removeFromPortal(portal: MockRem): Promise<void> {
+    portal._portalIncluded = portal._portalIncluded.filter((item) => item !== this);
+  }
+
+  async getPortalDirectlyIncludedRem(): Promise<MockRem[]> {
+    return this._portalIncluded;
+  }
+
+  async getPortalType(): Promise<number> {
+    return 0;
   }
 
   async setText(text: RichTextInterface): Promise<void> {
@@ -438,6 +509,33 @@ export class MockRemNotePlugin {
       return rem;
     }),
 
+    createPortal: vi.fn(async (): Promise<MockRem> => {
+      const id = `portal_${this.nextId++}`;
+      const rem = new MockRem(id, '');
+      rem.type = RemType.PORTAL;
+      this.rems.set(id, rem);
+      return rem;
+    }),
+
+    createTable: vi.fn(async (existingTag?: string | MockRem): Promise<MockRem> => {
+      const id = `table_${this.nextId++}`;
+      const rem = new MockRem(id, '');
+      rem.setIsTableMock(true);
+      this.rems.set(id, rem);
+      if (existingTag) {
+        const tag = typeof existingTag === 'string' ? this.rems.get(existingTag) : existingTag;
+        if (tag) rem.text = tag.text;
+      }
+      return rem;
+    }),
+
+    createLinkRem: vi.fn(async (url: string): Promise<MockRem> => {
+      const id = `link_${this.nextId++}`;
+      const rem = new MockRem(id, url);
+      this.rems.set(id, rem);
+      return rem;
+    }),
+
     findOne: vi.fn(async (id: string): Promise<MockRem | null> => {
       return this.rems.get(id) || null;
     }),
@@ -489,7 +587,20 @@ export class MockRemNotePlugin {
         for (const line of lines) {
           const level = levelOf(line.indent);
           const id = `rem_md_${this.nextId++}`;
-          const rem = new MockRem(id, line.text);
+          const rem = new MockRem(id, '');
+          // Mirror the real markdown importer: a literal Unicode arrow acts
+          // as a card delimiter (unless the bridge protected it with a
+          // placeholder first).
+          const arrowIndex = line.text.indexOf('→');
+          if (arrowIndex >= 0) {
+            rem.text = [
+              line.text.slice(0, arrowIndex).trim(),
+              { i: 's' },
+              line.text.slice(arrowIndex + 1).trim(),
+            ] as unknown as string[];
+          } else {
+            rem.text = [line.text];
+          }
           this.rems.set(id, rem);
           allCreated.push(rem);
 

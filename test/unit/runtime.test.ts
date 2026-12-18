@@ -291,6 +291,83 @@ describe('Bridge runtime', () => {
     );
   });
 
+  it('handles P1 actions via devtools requests', async () => {
+    plugin.setTestSetting(SETTING_WS_URL, 'ws://127.0.0.1:3002');
+    runtime = await initializeBridgeRuntime(plugin as unknown as never);
+    await wait(10);
+
+    const run = (id: string, action: string, payload: Record<string, unknown>) =>
+      new Promise<DevToolsResultDetail>((resolve) => {
+        window.addEventListener(
+          DEVTOOLS_RESULT_EVENT,
+          (event) => resolve((event as CustomEvent<DevToolsResultDetail>).detail),
+          { once: true }
+        );
+        window.dispatchEvent(
+          new CustomEvent(DEVTOOLS_EXECUTE_EVENT, { detail: { id, action, payload } })
+        );
+      });
+
+    const tableResult = await run('p1-table', 'create_table', {
+      title: 'Runtime Table',
+      columns: [{ name: 'Status' }],
+    });
+    expect(tableResult.ok).toBe(true);
+    const table = tableResult.result as {
+      tableRemId: string;
+      columns: Array<{ propertyId: string }>;
+    };
+    const rowResult = await run('p1-row', 'create_table_row', {
+      tableRemId: table.tableRemId,
+      title: 'Row One',
+      values: { [table.columns[0].propertyId]: { kind: 'text', text: 'Active' } },
+    });
+    expect(rowResult.ok).toBe(true);
+
+    const portalResult = await run('p1-portal', 'manage_portal', {
+      operation: 'create',
+      title: 'Portal',
+    });
+    expect(portalResult.ok).toBe(true);
+    const linkResult = await run('p1-link', 'create_link_rem', {
+      url: 'https://example.com',
+      title: 'Example',
+    });
+    expect(linkResult.ok).toBe(true);
+
+    const rem = plugin.addTestRem('p1_runtime_rem', 'Note');
+    const fontResult = await run('p1-font', 'set_font_size', { remId: rem._id, size: 'H2' });
+    expect((fontResult.result as { fontSize: string }).fontSize).toBe('H2');
+    const richResult = await run('p1-rich', 'set_rich_text', {
+      remId: rem._id,
+      richText: ['plain ', { i: 'm', text: 'bold', b: true }],
+    });
+    expect(richResult.ok).toBe(true);
+    plugin.addTestRem('p1_runtime_source', 'PDF');
+    const sourceResult = await run('p1-source', 'add_source', {
+      remId: rem._id,
+      sourceRemId: 'p1_runtime_source',
+    });
+    expect(sourceResult.ok).toBe(true);
+
+    const imageRem = plugin.addTestRem('p1_runtime_image', '');
+    imageRem.text = [
+      { i: 'i', url: 'https://example.com/a.png', width: 100, height: 50 },
+    ] as unknown as string[];
+    const imageResult = await run('p1-image', 'set_image_size', {
+      remId: imageRem._id,
+      width: 200,
+    });
+    expect((imageResult.result as { imagesResized: number }).imagesResized).toBe(1);
+
+    const queryResult = await run('p1-query', 'query_cards', {
+      rootRemId: rem._id,
+      fields: ['remId'],
+    });
+    expect(queryResult.ok).toBe(true);
+    expect((queryResult.result as { results: unknown[] }).results).toHaveLength(1);
+  });
+
   it('handles read_table action via devtools request', async () => {
     plugin.setTestSetting(SETTING_WS_URL, 'ws://127.0.0.1:3002');
 

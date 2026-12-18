@@ -7,7 +7,7 @@ import {
   type ReactRNPlugin,
   WindowEvents,
 } from '@remnote/plugin-sdk';
-import { RemAdapter } from '../api/rem-adapter';
+import { RemAdapter, type SetPropertyValue } from '../api/rem-adapter';
 import {
   type BridgeRequest,
   type CompanionInfo,
@@ -576,6 +576,156 @@ class BridgeRuntimeController implements BridgeRuntime {
         });
         this.stats = { ...this.stats, updated: this.stats.updated + 1 };
         this.addHistoryEntry('update', ['Rem features updated'], [result.remId]);
+        this.emit();
+        return result;
+      }
+
+      case 'manage_portal': {
+        const result = await this.adapter.managePortal({
+          operation: payload.operation as 'create' | 'add' | 'remove' | 'read',
+          portalRemId: payload.portalRemId as string | undefined,
+          remId: payload.remId as string | undefined,
+          title: payload.title as string | undefined,
+          parentRemId: payload.parentRemId as string | undefined,
+        });
+        if (payload.operation !== 'read') {
+          this.stats = { ...this.stats, updated: this.stats.updated + 1 };
+          this.addHistoryEntry(
+            'update',
+            [`Portal ${String(payload.operation)}: ${result.portalRemId}`],
+            [result.portalRemId]
+          );
+          this.emit();
+        }
+        return result;
+      }
+
+      case 'create_table': {
+        const result = await this.adapter.createTable({
+          title: payload.title as string,
+          parentRemId: payload.parentRemId as string | undefined,
+          columns: payload.columns as Array<{ name: string; type?: string }>,
+        });
+        this.stats = { ...this.stats, created: this.stats.created + 1 };
+        this.addHistoryEntry('create', [`Created table: ${result.title}`], [result.tableRemId]);
+        this.emit();
+        return result;
+      }
+
+      case 'create_table_row': {
+        const result = await this.adapter.createTableRow({
+          tableRemId: payload.tableRemId as string,
+          title: payload.title as string,
+          parentRemId: payload.parentRemId as string | undefined,
+          values: payload.values as Record<string, SetPropertyValue> | undefined,
+        });
+        this.stats = { ...this.stats, created: this.stats.created + 1 };
+        this.addHistoryEntry('create', [result.title], [result.remId]);
+        this.emit();
+        return result;
+      }
+
+      case 'create_link_rem': {
+        const result = await this.adapter.createLinkRem({
+          url: payload.url as string,
+          title: payload.title as string | undefined,
+          parentRemId: payload.parentRemId as string | undefined,
+        });
+        this.stats = { ...this.stats, created: this.stats.created + 1 };
+        this.addHistoryEntry('create', [result.title], [result.remId]);
+        this.emit();
+        return result;
+      }
+
+      case 'query_cards': {
+        const result = await this.adapter.queryCards({
+          rootRemId: payload.rootRemId as string | undefined,
+          tagRemId: payload.tagRemId as string | undefined,
+          scope: payload.scope as 'tree' | 'children' | 'self' | undefined,
+          study: payload.study as 'reviewed' | 'new' | 'mixed' | 'unknown' | undefined,
+          mark: payload.mark as
+            | 'extra'
+            | 'legacy'
+            | 'answer'
+            | 'disabled'
+            | 'multipleChoice'
+            | 'typeAnswer'
+            | 'list'
+            | 'autoSort'
+            | undefined,
+          contains: payload.contains as string | undefined,
+          fields: payload.fields as
+            | Array<
+                | 'remId'
+                | 'title'
+                | 'headline'
+                | 'back'
+                | 'cardDirection'
+                | 'study'
+                | 'cards'
+                | 'history'
+                | 'marks'
+                | 'tags'
+                | 'path'
+                | 'document'
+                | 'remType'
+              >
+            | undefined,
+          limit: payload.limit as number | undefined,
+          cursor: payload.cursor as string | undefined,
+        });
+        this.addHistoryEntry(
+          'read',
+          [`Cards query: ${String(payload.rootRemId ?? payload.tagRemId ?? payload.cursor ?? '')}`],
+          undefined
+        );
+        return result;
+      }
+
+      case 'set_rich_text': {
+        const result = await this.adapter.setRichText({
+          remId: payload.remId as string,
+          richText: payload.richText as never,
+        });
+        this.stats = { ...this.stats, updated: this.stats.updated + 1 };
+        this.addHistoryEntry('update', [result.title || 'Rich text updated'], [result.remId]);
+        this.emit();
+        return result;
+      }
+
+      case 'set_image_size': {
+        const result = await this.adapter.setImageSize({
+          remId: payload.remId as string,
+          scope: payload.scope as 'rem' | 'descendants' | undefined,
+          field: payload.field as 'text' | 'backText' | undefined,
+          width: payload.width as number | undefined,
+          height: payload.height as number | undefined,
+          widths: payload.widths as number[] | undefined,
+        });
+        this.stats = { ...this.stats, updated: this.stats.updated + 1 };
+        this.addHistoryEntry('update', [`Images resized: ${result.imagesResized}`], [result.remId]);
+        this.emit();
+        return result;
+      }
+
+      case 'set_font_size': {
+        const result = await this.adapter.setFontSize({
+          remId: payload.remId as string,
+          size: payload.size as 'H1' | 'H2' | 'H3' | null,
+        });
+        this.stats = { ...this.stats, updated: this.stats.updated + 1 };
+        this.addHistoryEntry('update', [result.title || 'Font size updated'], [result.remId]);
+        this.emit();
+        return result;
+      }
+
+      case 'add_source': {
+        const result = await this.adapter.addSource({
+          remId: payload.remId as string,
+          sourceRemId: payload.sourceRemId as string,
+        });
+        this.stats = { ...this.stats, updated: this.stats.updated + 1 };
+        this.addHistoryEntry('update', ['Source added'], [result.remId]);
         this.emit();
         return result;
       }
