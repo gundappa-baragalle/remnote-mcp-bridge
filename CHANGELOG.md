@@ -5,12 +5,29 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic
 Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.18.1] - 2026-12-19
 
 ### Added
 
 - Add real RemNote alias writes to `create_note` and `update_note`, with whitespace normalization, exact additive and
   removal operations, idempotency, Unicode preservation, and protection against ambiguous or contradictory requests.
+- Add optional `aliasId` to `set_property` `rem_reference` values so a property can reference a specific alias of
+  a Rem (stored as an alias reference element); the alias is verified against the referenced Rem's aliases.
+- Add optional `highlight` to `update_note` to apply or remove text highlighting (palette ID or `null`) on the
+  Rem's text/backText elements without changing its content.
+- Add guarded `delete_note` action (separate `acceptDeleteOperation` setting, default off; dry-run by default with
+  `expectedTitle`/`expectedDescendantCount` confirmation) that permanently deletes a Rem and all descendants.
+- Add `set_rem_features` action for Extra Card Detail, Todo, and Code powerups, quote/list-item flags, and applied
+  templates, with controlled-feature readback in full views.
+- Convert `/extra` markdown child lines to native Extra Card Detail powerups and `/hint` child lines under a card to
+  card-hint metadata during markdown tree creation (create/insert/replace).
+- Expose card hints (`frontCardHint`/`backCardHint`) in full views, plus `rawText`/`rawBackText` and controlled
+  `features` on `read_note`; card-hint elements no longer leak into rendered text, LaTeX keeps `$…$` delimiters, and
+  underline/highlight/super/subscript render as explicit annotations instead of being dropped.
+- Route built-in powerup Rem IDs in `update_tags` through `addPowerup`/`removePowerup` (custom powerup codes fail
+  loudly instead of silently not persisting).
+- Expose built-in powerup Rem IDs (`powerupRemIds`: `x`, `t`, `cd`, `at`) in `get_status` so agents can pass exact
+  powerup Rem IDs to `update_tags`.
 
 ### Changed
 
@@ -23,6 +40,14 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Fix `replace_children` so destructive child replacement preserves parent aliases, properties, tags, document status,
   title, and Rem ID.
+- Fail loudly from `update_note` alias removal when RemNote keeps the alias linked after `remove()` (observed with
+  live SDK alias Rems), instead of reporting a removal that did not happen.
+- Fix same-parent downward `move_note` placement: the SDK `setParent` position counts a gap in the pre-removal sibling
+  list, so the adapter now skips the moving Rem's own slot for downward moves.
+- Serialize bridge actions FIFO in the runtime (`get_status` exempt) so concurrent consumers cannot interleave SDK
+  mutations.
+- Apply plugin setting changes immediately via `SettingEvents.SettingChanged` listeners so toggles like
+  `acceptDeleteOperation` take effect without opening the sidebar panel.
 
 ### Removed
 

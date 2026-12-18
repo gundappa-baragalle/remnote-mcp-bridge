@@ -2361,6 +2361,41 @@ describe('RemAdapter', () => {
       expect((await rem.getAliases()).map((alias) => alias.text)).toEqual([['Added Alias']]);
     });
 
+    it('should fail loudly when RemNote does not unlink a removed alias', async () => {
+      const rem = plugin.addTestRem('alias_remove_unlink_failure', 'Primary Title');
+      rem.setAliasesMock([['Stuck Alias']]);
+      const [aliasRem] = await rem.getAliases();
+      vi.spyOn(aliasRem, 'remove').mockResolvedValue(undefined);
+
+      await expect(
+        adapter.updateNote({
+          remId: 'alias_remove_unlink_failure',
+          removeAliases: ['Stuck Alias'],
+        })
+      ).rejects.toThrow('Failed to remove alias(es): Stuck Alias');
+    });
+
+    it('should apply highlight to text and backText without changing content', async () => {
+      const rem = plugin.addTestRem('alias_highlight_apply', 'Plain Title');
+      rem.backText = ['Back detail'];
+
+      await adapter.updateNote({ remId: 'alias_highlight_apply', highlight: 3 });
+
+      expect(rem.text).toEqual([{ i: 'm', text: 'Plain Title', h: 3 }]);
+      expect(rem.backText).toEqual([{ i: 'm', text: 'Back detail', h: 3 }]);
+    });
+
+    it('should remove highlight when highlight is null', async () => {
+      const rem = plugin.addTestRem('alias_highlight_clear', 'Plain Title');
+      rem.text = [{ i: 'm', text: 'Plain Title', h: 3 }];
+      rem.backText = [{ i: 'm', text: 'Back detail', h: 3 }];
+
+      await adapter.updateNote({ remId: 'alias_highlight_clear', highlight: null });
+
+      expect(rem.text).toEqual([{ i: 'm', text: 'Plain Title' }]);
+      expect(rem.backText).toEqual([{ i: 'm', text: 'Back detail' }]);
+    });
+
     it('should reject overlapping normalized alias additions and removals', async () => {
       plugin.addTestRem('alias_overlap', 'Primary Title');
 
@@ -2407,7 +2442,7 @@ describe('RemAdapter', () => {
         adapter.updateNote({
           remId: 'update_missing_title_test',
         } as Parameters<typeof adapter.updateNote>[0])
-      ).rejects.toThrow('update_note requires title, addAliases, or removeAliases');
+      ).rejects.toThrow('update_note requires title, addAliases, removeAliases, or highlight');
     });
   });
 
@@ -2678,9 +2713,209 @@ describe('RemAdapter', () => {
         })
       ).rejects.toThrow('Cannot move a note under one of its descendants');
     });
+
+    it('should place a downward same-parent move at the requested final position', async () => {
+      const parent = plugin.addTestRem('move_gap_parent', 'Parent');
+      const a = plugin.addTestRem('move_gap_a', 'A');
+      const b = plugin.addTestRem('move_gap_b', 'B');
+      const c = plugin.addTestRem('move_gap_c', 'C');
+      const d = plugin.addTestRem('move_gap_d', 'D');
+      await a.setParent(parent);
+      await b.setParent(parent);
+      await c.setParent(parent);
+      await d.setParent(parent);
+
+      // Move A after C within the same parent: final order must be B, C, A, D.
+      // The mock setParent models the real SDK gap-before-removal semantics,
+      // so this fails if getMovePosition does not skip the moving Rem's slot.
+      await adapter.moveNote({
+        remId: 'move_gap_a',
+        newParentRemId: 'move_gap_parent',
+        position: 'after',
+        siblingRemId: 'move_gap_c',
+        dryRun: false,
+      });
+
+      expect((await parent.getChildrenRem()).map((child) => child._id)).toEqual([
+        'move_gap_b',
+        'move_gap_c',
+        'move_gap_a',
+        'move_gap_d',
+      ]);
+    });
+
+    it('should place a same-parent move to last at the end', async () => {
+      const parent = plugin.addTestRem('move_last_parent', 'Parent');
+      const a = plugin.addTestRem('move_last_a', 'A');
+      const b = plugin.addTestRem('move_last_b', 'B');
+      const c = plugin.addTestRem('move_last_c', 'C');
+      await a.setParent(parent);
+      await b.setParent(parent);
+      await c.setParent(parent);
+
+      await adapter.moveNote({
+        remId: 'move_last_a',
+        newParentRemId: 'move_last_parent',
+        position: 'last',
+        dryRun: false,
+      });
+
+      expect((await parent.getChildrenRem()).map((child) => child._id)).toEqual([
+        'move_last_b',
+        'move_last_c',
+        'move_last_a',
+      ]);
+    });
+
+    it('should place an upward same-parent move at the requested final position', async () => {
+      const parent = plugin.addTestRem('move_up_parent', 'Parent');
+      const a = plugin.addTestRem('move_up_a', 'A');
+      const b = plugin.addTestRem('move_up_b', 'B');
+      const c = plugin.addTestRem('move_up_c', 'C');
+      await a.setParent(parent);
+      await b.setParent(parent);
+      await c.setParent(parent);
+
+      await adapter.moveNote({
+        remId: 'move_up_c',
+        newParentRemId: 'move_up_parent',
+        position: 'before',
+        siblingRemId: 'move_up_a',
+        dryRun: false,
+      });
+
+      expect((await parent.getChildrenRem()).map((child) => child._id)).toEqual([
+        'move_up_c',
+        'move_up_a',
+        'move_up_b',
+      ]);
+    });
+  });
+
+  describe('deleteNote', () => {
+    async function setupTree() {
+      const parent = plugin.addTestRem('delete_parent', 'Parent');
+      const target = plugin.addTestRem('delete_target', 'Delete Target');
+      const child1 = plugin.addTestRem('delete_child_1', 'Child 1');
+      const child2 = plugin.addTestRem('delete_child_2', 'Child 2');
+      const grandchild = plugin.addTestRem('delete_grandchild', 'Grandchild');
+      await target.setParent(parent);
+      await child1.setParent(target);
+      await child2.setParent(target);
+      await grandchild.setParent(child1);
+      adapter.updateSettings({ acceptDeleteOperation: true });
+      return { parent, target, child1, child2, grandchild };
+    }
+
+    it('should reject when the delete setting is off (default)', async () => {
+      plugin.addTestRem('delete_off_target', 'Target');
+
+      await expect(adapter.deleteNote({ remId: 'delete_off_target' })).rejects.toThrow(
+        'Delete operation is disabled in Automation Bridge settings'
+      );
+    });
+
+    it('should dry-run by default and report descendant counts without deleting', async () => {
+      const { target } = await setupTree();
+
+      const result = await adapter.deleteNote({ remId: 'delete_target' });
+
+      expect(result).toMatchObject({
+        remId: 'delete_target',
+        title: 'Delete Target',
+        dryRun: true,
+        deleted: false,
+        parentRemId: 'delete_parent',
+        childCount: 2,
+        descendantCount: 3,
+      });
+      expect(await plugin.rem.findOne('delete_target')).toBeTruthy();
+      expect(target._id).toBe('delete_target');
+    });
+
+    it('should require expectedDescendantCount for a real delete with descendants', async () => {
+      await setupTree();
+
+      await expect(adapter.deleteNote({ remId: 'delete_target', dryRun: false })).rejects.toThrow(
+        'Run with dryRun first and pass expectedDescendantCount to confirm.'
+      );
+
+      await expect(
+        adapter.deleteNote({
+          remId: 'delete_target',
+          dryRun: false,
+          expectedDescendantCount: 2,
+        })
+      ).rejects.toThrow(
+        'Descendant count does not match expectedDescendantCount: expected 2, got 3'
+      );
+    });
+
+    it('should reject a stale expectedTitle', async () => {
+      await setupTree();
+
+      await expect(
+        adapter.deleteNote({ remId: 'delete_target', expectedTitle: 'Something Else' })
+      ).rejects.toThrow('Current title does not match expectedTitle');
+    });
+
+    it('should delete the subtree when counts confirm', async () => {
+      const { parent, target } = await setupTree();
+
+      const result = await adapter.deleteNote({
+        remId: 'delete_target',
+        dryRun: false,
+        expectedTitle: 'Delete Target',
+        expectedDescendantCount: 3,
+      });
+
+      expect(result.deleted).toBe(true);
+      expect((await parent.getChildrenRem()).map((child) => child._id)).not.toContain(target._id);
+    });
+
+    it('should delete a leaf without a descendant count', async () => {
+      const leafParent = plugin.addTestRem('delete_leaf_parent', 'Parent');
+      const leaf = plugin.addTestRem('delete_leaf', 'Leaf');
+      await leaf.setParent(leafParent);
+      adapter.updateSettings({ acceptDeleteOperation: true });
+
+      const result = await adapter.deleteNote({ remId: 'delete_leaf', dryRun: false });
+
+      expect(result).toMatchObject({ deleted: true, childCount: 0, descendantCount: 0 });
+    });
   });
 
   describe('insertChildren', () => {
+    it('should convert /extra children to Extra Card Detail and /hint children to card hints', async () => {
+      const parent = plugin.addTestRem('enhanced_parent', 'Parent');
+
+      const result = await adapter.insertChildren({
+        parentRemId: 'enhanced_parent',
+        content: '- Question\n  - /hint look at the diagram\n  - /extra extra detail',
+        position: 'last',
+      });
+
+      // Hint child is consumed (removed); question and /extra detail remain.
+      expect(result.remIds).toHaveLength(2);
+
+      const [question] = await parent.getChildrenRem();
+      expect(question.text).toEqual([
+        { i: 'm', text: 'look at the diagram', 'card-hint-back': true },
+        'Question',
+      ]);
+
+      const questionChildren = await question.getChildrenRem();
+      expect(questionChildren).toHaveLength(1);
+      const detail = questionChildren[0];
+      expect(detail.text).toEqual(['extra detail']);
+      expect(await detail.hasPowerup('x')).toBe(true);
+
+      // The hint is readable back through the full view and never leaks.
+      const full = await adapter.readNote({ remId: question._id, view: 'full' });
+      expect(full.frontCardHint).toBe('look at the diagram');
+      expect(full.title).toBe('Question');
+    });
+
     it('should insert children as first children without recreating existing children', async () => {
       const parent = plugin.addTestRem('insert_first_test', 'Parent');
       const oldChild = plugin.addTestRem('old_child_first', 'Old line');
@@ -3102,6 +3337,148 @@ describe('RemAdapter', () => {
         })
       ).rejects.toThrow('Write operations are disabled in Automation Bridge settings');
     });
+
+    it('should route built-in powerup tags through addPowerup/removePowerup', async () => {
+      plugin.addTestPowerupRem('x', 'powerup_extra_detail_id', 'Extra Card Detail');
+      const testRem = plugin.addTestRem('powerup_tag_test', 'Card line');
+
+      await adapter.updateTags({
+        remId: 'powerup_tag_test',
+        addTagRemIds: ['powerup_extra_detail_id'],
+      });
+
+      expect(await testRem.hasPowerup('x')).toBe(true);
+      expect(testRem.getTags()).not.toContain('powerup_extra_detail_id');
+
+      await adapter.updateTags({
+        remId: 'powerup_tag_test',
+        removeTagRemIds: ['powerup_extra_detail_id'],
+      });
+
+      expect(await testRem.hasPowerup('x')).toBe(false);
+    });
+
+    it('should throw for custom powerup tags instead of silently failing', async () => {
+      const customPowerup = plugin.addTestRem('custom_powerup_id', 'Custom Powerup');
+      customPowerup.setIsPowerupMock(true);
+      plugin.addTestRem('custom_powerup_tag_test', 'Card line');
+
+      await expect(
+        adapter.updateTags({
+          remId: 'custom_powerup_tag_test',
+          addTagRemIds: ['custom_powerup_id'],
+        })
+      ).rejects.toThrow('custom powerup');
+    });
+  });
+
+  describe('setRemFeatures', () => {
+    it('should set and read back extra detail, todo, code, quote, and list features', async () => {
+      const testRem = plugin.addTestRem('features_test', 'Feature rem');
+
+      const result = await adapter.setRemFeatures({
+        remId: 'features_test',
+        isExtraCardDetail: true,
+        todoStatus: 'finished',
+        codeLanguage: 'typescript',
+        isQuote: true,
+        isListItem: true,
+      });
+
+      expect(result).toEqual({
+        remId: 'features_test',
+        isExtraCardDetail: true,
+        todoStatus: 'Finished',
+        codeLanguage: 'typescript',
+        isQuote: true,
+        isListItem: true,
+      });
+      expect(await testRem.hasPowerup('x')).toBe(true);
+      expect(await testRem.isQuote()).toBe(true);
+      expect(await testRem.isListItem()).toBe(true);
+    });
+
+    it('should clear todo, code, and extra detail features', async () => {
+      const testRem = plugin.addTestRem('features_clear_test', 'Feature rem');
+      await adapter.setRemFeatures({
+        remId: 'features_clear_test',
+        isExtraCardDetail: true,
+        todoStatus: 'todo',
+        codeLanguage: 'python',
+      });
+
+      const result = await adapter.setRemFeatures({
+        remId: 'features_clear_test',
+        isExtraCardDetail: false,
+        todoStatus: 'clear',
+        codeLanguage: null,
+      });
+
+      expect(result).toEqual({
+        remId: 'features_clear_test',
+        isExtraCardDetail: false,
+        isQuote: false,
+        isListItem: false,
+      });
+      expect(await testRem.hasPowerup('t')).toBe(false);
+      expect(await testRem.hasPowerup('cd')).toBe(false);
+    });
+
+    it('should apply a template Rem and clear it', async () => {
+      const template = plugin.addTestRem('template_rem_id', 'My Template');
+      const testRem = plugin.addTestRem('features_template_test', 'Templated rem');
+      testRem.setPowerupPropertyRemMock('at', 'Templates', template);
+
+      const applied = await adapter.setRemFeatures({
+        remId: 'features_template_test',
+        templateRemId: 'template_rem_id',
+      });
+      expect(applied.templateRemId).toBe('template_rem_id');
+      expect(await testRem.hasPowerup('at')).toBe(true);
+
+      const cleared = await adapter.setRemFeatures({
+        remId: 'features_template_test',
+        templateRemId: null,
+      });
+      expect(cleared.templateRemId).toBeUndefined();
+      expect(await testRem.hasPowerup('at')).toBe(false);
+    });
+
+    it('should require at least one feature field and reject unknown Rems', async () => {
+      plugin.addTestRem('features_validation_test', 'Feature rem');
+
+      await expect(adapter.setRemFeatures({ remId: 'features_validation_test' })).rejects.toThrow(
+        'set_rem_features requires at least one of'
+      );
+
+      await expect(
+        adapter.setRemFeatures({ remId: 'missing_features_rem', isQuote: true })
+      ).rejects.toThrow('Note not found: missing_features_rem');
+
+      await expect(
+        adapter.setRemFeatures({
+          remId: 'features_validation_test',
+          todoStatus: 'bogus' as never,
+        })
+      ).rejects.toThrow('todoStatus must be one of todo, finished, clear');
+    });
+
+    it('should surface features in full-view reads', async () => {
+      plugin.addTestRem('features_full_read_test', 'Feature rem');
+      await adapter.setRemFeatures({
+        remId: 'features_full_read_test',
+        isExtraCardDetail: true,
+        todoStatus: 'todo',
+      });
+
+      const full = await adapter.readNote({ remId: 'features_full_read_test', view: 'full' });
+      expect(full.features).toEqual({
+        isExtraCardDetail: true,
+        todoStatus: 'Todo',
+        isQuote: false,
+        isListItem: false,
+      });
+    });
   });
 
   describe('setProperty', () => {
@@ -3182,6 +3559,69 @@ describe('RemAdapter', () => {
       ]);
     });
 
+    it('should set a Rem reference property value with an alias reference', async () => {
+      const note = plugin.addTestRem('alias_reference_property_note_id', 'Tagged note');
+      const { tagRem, propertyRem } = addTagWithProperty(
+        'alias_reference_property_tag_id',
+        'alias_reference_property_id'
+      );
+      propertyRem.setPropertyTypeMock('single_select');
+      await propertyRem.setParent(tagRem as never);
+      const target = plugin.addTestRem('alias_reference_target_id', 'Target');
+      target.setAliasesMock([['Target Alias']]);
+      const aliasRems = await target.getAliases();
+
+      const result = await adapter.setProperty({
+        remId: 'alias_reference_property_note_id',
+        tagRemId: 'alias_reference_property_tag_id',
+        propertyRemId: 'alias_reference_property_id',
+        value: {
+          kind: 'rem_reference',
+          remId: 'alias_reference_target_id',
+          aliasId: aliasRems[0]._id,
+        },
+      });
+
+      expect(result.valueKind).toBe('rem_reference');
+      expect(await note.getTagPropertyValue('alias_reference_property_id')).toEqual([
+        '',
+        {
+          i: 'q',
+          _id: 'alias_reference_target_id',
+          aliasId: 'alias_reference_target_id_alias_0',
+          pin: false,
+        },
+        '',
+      ]);
+    });
+
+    it('should reject a Rem reference alias that does not belong to the referenced Rem', async () => {
+      plugin.addTestRem('alias_mismatch_property_note_id', 'Tagged note');
+      const { tagRem, propertyRem } = addTagWithProperty(
+        'alias_mismatch_property_tag_id',
+        'alias_mismatch_property_id'
+      );
+      await propertyRem.setParent(tagRem as never);
+      plugin.addTestRem('alias_mismatch_target_id', 'Target');
+      const other = plugin.addTestRem('alias_mismatch_other_id', 'Other');
+      other.setAliasesMock([['Other Alias']]);
+
+      await expect(
+        adapter.setProperty({
+          remId: 'alias_mismatch_property_note_id',
+          tagRemId: 'alias_mismatch_property_tag_id',
+          propertyRemId: 'alias_mismatch_property_id',
+          value: {
+            kind: 'rem_reference',
+            remId: 'alias_mismatch_target_id',
+            aliasId: 'alias_mismatch_other_id_alias_0',
+          },
+        })
+      ).rejects.toThrow(
+        'Alias alias_mismatch_other_id_alias_0 is not an alias of rem alias_mismatch_target_id'
+      );
+    });
+
     it('should clear a property value', async () => {
       const note = plugin.addTestRem('clear_property_note_id', 'Tagged note');
       const { tagRem, propertyRem } = addTagWithProperty(
@@ -3257,7 +3697,11 @@ describe('RemAdapter', () => {
 
   describe('getStatus', () => {
     it('should return status information', async () => {
-      adapter.updateSettings({ acceptWriteOperations: false, acceptReplaceOperation: true });
+      adapter.updateSettings({
+        acceptWriteOperations: false,
+        acceptReplaceOperation: true,
+        acceptDeleteOperation: true,
+      });
       const status = await adapter.getStatus();
 
       expect(status.connected).toBe(true);
@@ -3265,7 +3709,22 @@ describe('RemAdapter', () => {
       expect(typeof status.pluginVersion).toBe('string');
       expect(status.acceptWriteOperations).toBe(false);
       expect(status.acceptReplaceOperation).toBe(true);
+      expect(status.acceptDeleteOperation).toBe(true);
       expect(status).not.toHaveProperty('capabilities');
+    });
+
+    it('should expose built-in powerup Rem IDs for exact-ID tag workflows', async () => {
+      plugin.addTestPowerupRem('x', 'powerup_extra_detail_rem_id', 'Extra Card Detail');
+      plugin.addTestPowerupRem('cd', 'powerup_code_rem_id', 'Code');
+      plugin.addTestPowerupRem('t', 'powerup_todo_rem_id', 'Todo');
+
+      const status = await adapter.getStatus();
+
+      expect(status.powerupRemIds).toEqual({
+        x: 'powerup_extra_detail_rem_id',
+        cd: 'powerup_code_rem_id',
+        t: 'powerup_todo_rem_id',
+      });
     });
   });
 
@@ -3475,12 +3934,50 @@ describe('RemAdapter', () => {
       expect(result.title).toBe('[drawing]');
     });
 
-    it('should render LaTeX text', async () => {
+    it('should render LaTeX text with $ delimiters preserved', async () => {
       const testRem = plugin.addTestRem('latex_test', '');
       testRem.text = [{ i: 'x', text: 'E=mc^2' }] as unknown as string[];
 
       const result = await adapter.readNote({ remId: 'latex_test' });
-      expect(result.title).toBe('E=mc^2');
+      expect(result.title).toBe('$E=mc^2$');
+    });
+
+    it('should render block LaTeX text with $$ delimiters', async () => {
+      const testRem = plugin.addTestRem('latex_block_test', '');
+      testRem.text = [{ i: 'x', text: 'E=mc^2', block: true }] as unknown as string[];
+
+      const result = await adapter.readNote({ remId: 'latex_block_test' });
+      expect(result.title).toBe('$$E=mc^2$$');
+    });
+
+    it('should not leak card hint elements into rendered title text', async () => {
+      const testRem = plugin.addTestRem('hint_leak_test', '');
+      testRem.backText = undefined;
+      testRem.text = [
+        'Question',
+        { i: 's' },
+        { i: 'm', text: 'the hint', 'card-hint-back': true },
+        'Answer',
+      ] as unknown as string[];
+
+      const result = await adapter.readNote({ remId: 'hint_leak_test' });
+      expect(result.title).toBe('Question');
+      expect(result.headline).toBe('Question >> Answer');
+    });
+
+    it('should render underline, highlight, and super/subscript annotations', async () => {
+      const testRem = plugin.addTestRem('format_annotations_test', '');
+      testRem.text = [
+        { i: 'm', text: 'underlined', u: true },
+        ' ',
+        { i: 'm', text: 'highlighted', h: 3 },
+        ' ',
+        { i: 'm', text: 'sup', sup: true },
+        { i: 'm', text: 'sub', sub: true },
+      ] as unknown as string[];
+
+      const result = await adapter.readNote({ remId: 'format_annotations_test' });
+      expect(result.title).toBe('<u>underlined</u> ==highlighted== <sup>sup</sup><sub>sub</sub>');
     });
 
     it('should render annotation text', async () => {
@@ -3516,6 +4013,52 @@ describe('RemAdapter', () => {
 
       const result = await adapter.readNote({ remId: 'cloze_test' });
       expect(result.title).toBe('The answer is 42');
+    });
+
+    it('should expose card hints and raw rich text only in full view', async () => {
+      const testRem = plugin.addTestRem('hint_full_test', '');
+      testRem.text = [
+        'Question',
+        { i: 'm', text: 'back hint', 'card-hint-front': true },
+      ] as unknown as string[];
+      testRem.backText = [
+        { i: 'm', text: 'front hint', 'card-hint-back': true },
+        'Answer',
+      ] as unknown as string[];
+
+      const standard = await adapter.readNote({ remId: 'hint_full_test' });
+      expect(standard.frontCardHint).toBeUndefined();
+      expect(standard.backCardHint).toBeUndefined();
+      expect(standard.rawText).toBeUndefined();
+      expect(standard.features).toBeUndefined();
+      // Hints never leak into rendered text at any view.
+      expect(standard.title).toBe('Question');
+      expect(standard.headline).toBe('Question >> Answer');
+
+      const full = await adapter.readNote({ remId: 'hint_full_test', view: 'full' });
+      expect(full.frontCardHint).toBe('front hint');
+      expect(full.backCardHint).toBe('back hint');
+      expect(full.rawText).toEqual(testRem.text);
+      expect(full.rawBackText).toEqual(testRem.backText);
+      expect(full.features).toEqual({
+        isExtraCardDetail: false,
+        isQuote: false,
+        isListItem: false,
+      });
+    });
+
+    it('should read the front hint from the inline answer portion of a >> card', async () => {
+      const testRem = plugin.addTestRem('hint_inline_test', '');
+      testRem.text = [
+        'Question',
+        { i: 's' },
+        { i: 'm', text: 'inline hint', 'card-hint-back': true },
+        'Answer',
+      ] as unknown as string[];
+
+      const full = await adapter.readNote({ remId: 'hint_inline_test', view: 'full' });
+      expect(full.frontCardHint).toBe('inline hint');
+      expect(full.headline).toBe('Question >> Answer');
     });
   });
 

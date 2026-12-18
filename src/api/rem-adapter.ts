@@ -12,6 +12,7 @@ import {
 } from '@remnote/plugin-sdk';
 import {
   AutomationBridgeSettings,
+  DEFAULT_ACCEPT_DELETE_OPERATION,
   DEFAULT_ACCEPT_REPLACE_OPERATION,
   DEFAULT_ACCEPT_WRITE_OPERATIONS,
   DEFAULT_AUTO_TAG_REM_ID,
@@ -115,6 +116,7 @@ export interface UpdateNoteParams {
   title?: string;
   addAliases?: string[];
   removeAliases?: string[];
+  highlight?: string | number | null;
 }
 
 export interface SetDocumentStatusParams {
@@ -145,7 +147,9 @@ export interface UpdateTagsParams {
 }
 
 export type SetPropertyValue =
-  { kind: 'text'; text: string } | { kind: 'rem_reference'; remId: string } | { kind: 'clear' };
+  | { kind: 'text'; text: string }
+  | { kind: 'rem_reference'; remId: string; aliasId?: string }
+  | { kind: 'clear' };
 
 export interface SetPropertyParams {
   remId: string;
@@ -177,6 +181,48 @@ export interface MoveNoteParams {
   dryRun?: boolean;
   expectedOldParentRemId?: string;
   ancestorDepth?: number;
+}
+
+export interface DeleteNoteParams {
+  remId: string;
+  dryRun?: boolean;
+  expectedTitle?: string;
+  expectedDescendantCount?: number;
+}
+
+export interface DeleteNoteResult {
+  remId: string;
+  title: string;
+  dryRun: boolean;
+  deleted: boolean;
+  parentRemId?: string;
+  parentTitle?: string;
+  childCount: number;
+  descendantCount: number;
+  descendantCountTruncated?: boolean;
+}
+
+export interface SetRemFeaturesParams {
+  remId: string;
+  isExtraCardDetail?: boolean;
+  todoStatus?: 'todo' | 'finished' | 'clear';
+  codeLanguage?: string | null;
+  isQuote?: boolean;
+  isListItem?: boolean;
+  templateRemId?: string | null;
+}
+
+export interface ControlledRemFeatures {
+  isExtraCardDetail: boolean;
+  todoStatus?: string;
+  codeLanguage?: string;
+  isQuote: boolean;
+  isListItem: boolean;
+  templateRemId?: string;
+}
+
+export interface SetRemFeaturesResult extends ControlledRemFeatures {
+  remId: string;
 }
 
 export interface ReadTableParams {
@@ -237,6 +283,8 @@ export interface SearchResultItem {
   contextTitle?: string;
   contextReason?: SearchByTagContextReason;
   cardDirection?: CardDirection;
+  frontCardHint?: string;
+  backCardHint?: string;
   content?: string;
   contentStructured?: StructuredContentNode[];
   contentProperties?: ContentProperties;
@@ -274,6 +322,8 @@ export interface StructuredContentNode {
   aliases?: string[];
   tags?: TagInfo[];
   cardDirection?: CardDirection;
+  frontCardHint?: string;
+  backCardHint?: string;
   children?: StructuredContentNode[];
 }
 
@@ -367,6 +417,17 @@ const CHILDREN_TOTAL_CAP = 2000;
 
 /** Maximum parent traversal depth when checking for descendant relationship. */
 const MAX_DESCENDANT_DEPTH_CHECK = 100;
+
+/** Cap for descendant counting before a delete preview reports a truncated count. */
+const DELETE_DESCENDANT_COUNT_LIMIT = 5000;
+
+/** Built-in powerup codes exposed in status so agents can pass exact powerup Rem IDs to update_tags. */
+const EXPOSED_POWERUP_CODES = [
+  BuiltInPowerupCodes.ExtraCardDetail,
+  BuiltInPowerupCodes.Todo,
+  BuiltInPowerupCodes.Code,
+  BuiltInPowerupCodes.AppliedTemplates,
+] as const;
 
 /** Default max content length for search markdown rendering. */
 const DEFAULT_SEARCH_MAX_CONTENT_LENGTH = 3000;
@@ -498,6 +559,8 @@ export class RemAdapter {
   private readonly emittedTagDebugKeys = new Set<string>();
   private readonly searchCursorSnapshots = new Map<string, SearchCursorSnapshot>();
   private readonly searchByTagCursorSnapshots = new Map<string, SearchByTagCursorSnapshot>();
+  private builtInPowerupCodeByRemId: Map<string, string> | undefined;
+  private exposedPowerupRemIdsByCode: Record<string, string> | undefined;
   private nextDiagnosticSequence = 1;
 
   constructor(
@@ -508,6 +571,7 @@ export class RemAdapter {
     this.settings = {
       acceptWriteOperations: DEFAULT_ACCEPT_WRITE_OPERATIONS,
       acceptReplaceOperation: DEFAULT_ACCEPT_REPLACE_OPERATION,
+      acceptDeleteOperation: DEFAULT_ACCEPT_DELETE_OPERATION,
       autoTagEnabled: true,
       autoTagRemId: DEFAULT_AUTO_TAG_REM_ID,
       journalPrefix: DEFAULT_JOURNAL_PREFIX,
@@ -568,15 +632,31 @@ export class RemAdapter {
 
       switch (discriminant) {
         case 'm': {
+          // Card hint markers are their own richText element (native /hint
+          // output) carrying the hint text in `text`, flagged by a boolean
+          // card-hint-front/back field. They are metadata, not front/back
+          // content — skip them here (read via getFrontCardHintForRem /
+          // getBackCardHintForRem in full views) so a hint never leaks into
+          // the rendered title/detail/headline.
+          if (el['card-hint-front'] === true || el['card-hint-back'] === true) {
+            break;
+          }
+
           // Formatted text
           let text = (el.text as string) || '';
           if (!text) break;
 
-          // Apply markdown formatting (innermost to outermost)
+          // Apply markdown formatting (innermost to outermost). Underline,
+          // super/subscript, and highlight have no RemNote markdown syntax;
+          // render them with explicit annotations so they are not silently
+          // dropped (highlight uses ==…== as a render-only annotation).
           if (el.code === true) text = `\`${text}\``;
           if (el.b === true) text = `**${text}**`;
           if (el.l === true) text = `*${text}*`;
-          // u (underline), q (quote), h (highlight) — skipped per plan
+          if (el.u === true) text = `<u>${text}</u>`;
+          if (el.sup === true) text = `<sup>${text}</sup>`;
+          if (el.sub === true) text = `<sub>${text}</sub>`;
+          if (el.h !== undefined && el.h !== null && el.h !== false) text = `==${text}==`;
 
           // External URL link wraps the formatted text
           if (typeof el.url === 'string' && el.url) {
@@ -648,7 +728,14 @@ export class RemAdapter {
           break;
         }
 
-        case 'x': // LaTeX
+        case 'x': {
+          // LaTeX — preserve $…$ (or $$…$$ for block math) so the rendered
+          // markdown round-trips back through the markdown importer.
+          const latex = (el.text as string) || '';
+          if (latex) parts.push(el.block === true ? `$$${latex}$$` : `$${latex}$`);
+          break;
+        }
+
         case 'n': // Annotation
           parts.push((el.text as string) || '');
           break;
@@ -870,6 +957,50 @@ export class RemAdapter {
     return this.mapCardDirection(await rem.getPracticeDirection());
   }
 
+  /** Read the controlled powerup/quote/list features of a Rem (full-view diagnostics and set_rem_features readback). */
+  private async getControlledRemFeatures(rem: PluginRem): Promise<ControlledRemFeatures> {
+    const record = rem as unknown as Record<string, unknown>;
+    const hasPowerup = async (code: BuiltInPowerupCodes): Promise<boolean> =>
+      typeof record.hasPowerup === 'function'
+        ? await (rem.hasPowerup(code) as Promise<boolean>)
+        : false;
+    const getPowerupProperty = async (
+      code: BuiltInPowerupCodes,
+      slot: string
+    ): Promise<string | undefined> =>
+      typeof record.getPowerupProperty === 'function'
+        ? await (rem.getPowerupProperty(code, slot) as Promise<string | undefined>)
+        : undefined;
+
+    const [isExtraCardDetail, hasTodo, hasCode, hasTemplate, isQuote, isListItem] =
+      await Promise.all([
+        hasPowerup(BuiltInPowerupCodes.ExtraCardDetail),
+        hasPowerup(BuiltInPowerupCodes.Todo),
+        hasPowerup(BuiltInPowerupCodes.Code),
+        hasPowerup(BuiltInPowerupCodes.AppliedTemplates),
+        typeof record.isQuote === 'function' ? rem.isQuote() : Promise.resolve(false),
+        typeof record.isListItem === 'function' ? rem.isListItem() : Promise.resolve(false),
+      ]);
+
+    const template =
+      hasTemplate && typeof record.getPowerupPropertyAsRem === 'function'
+        ? await rem.getPowerupPropertyAsRem(BuiltInPowerupCodes.AppliedTemplates, 'Templates')
+        : undefined;
+
+    return {
+      isExtraCardDetail,
+      ...(hasTodo
+        ? { todoStatus: await getPowerupProperty(BuiltInPowerupCodes.Todo, 'Status') }
+        : {}),
+      ...(hasCode
+        ? { codeLanguage: await getPowerupProperty(BuiltInPowerupCodes.Code, 'Language') }
+        : {}),
+      isQuote,
+      isListItem,
+      ...(template ? { templateRemId: template._id } : {}),
+    };
+  }
+
   private getCardDelimiterIndex(richText: RichTextInterface | undefined): number {
     if (!richText || !Array.isArray(richText)) return -1;
     return richText.findIndex(
@@ -879,6 +1010,82 @@ export class RemAdapter {
         'i' in (element as Record<string, unknown>) &&
         (element as Record<string, unknown>).i === 's'
     );
+  }
+
+  /**
+   * Read a card hint from a rich-text field.
+   *
+   * RemNote represents a card hint as its own richText element (this is what
+   * the native /hint editor command produces), not as a property grafted onto
+   * an existing content element. The hint element's own `text` IS the hint
+   * string; the `card-hint-front`/`card-hint-back` field is a boolean flag,
+   * not the hint value. Verified against real /hint-authored Rems:
+   *   backText: [{ i:'m', text:'<hint>', 'card-hint-back': true }, <answer>]
+   *   text:     [<question>, { i:'m', text:'<hint>', 'card-hint-front': true }]
+   */
+  private getCardHintField(
+    richText: RichTextInterface | undefined,
+    field: 'card-hint-front' | 'card-hint-back'
+  ): string | undefined {
+    for (const element of richText ?? []) {
+      const record =
+        element && typeof element === 'object' ? (element as Record<string, unknown>) : undefined;
+      if (record && record[field] === true && typeof record.text === 'string') {
+        return record.text;
+      }
+    }
+    return undefined;
+  }
+
+  /**
+   * Hint shown when practicing the front card (front → back). Stored as a
+   * `card-hint-back` element on backText — or, for markdown-imported Basic
+   * ">>" cards that keep front+answer inline in `text` (split by a card
+   * delimiter) with backText empty, on the inline answer portion.
+   */
+  private getFrontCardHintForRem(rem: PluginRem): string | undefined {
+    const fromBackText = this.getCardHintField(rem.backText, 'card-hint-back');
+    if (fromBackText !== undefined) return fromBackText;
+
+    const delimiterIndex = this.getCardDelimiterIndex(rem.text);
+    if (delimiterIndex >= 0 && Array.isArray(rem.text)) {
+      return this.getCardHintField(
+        rem.text.slice(delimiterIndex + 1) as RichTextInterface,
+        'card-hint-back'
+      );
+    }
+    // Fallback: hints written onto text by the /hint child conversion for
+    // parents without a separate backText or inline delimiter.
+    return this.getCardHintField(rem.text, 'card-hint-back');
+  }
+
+  /** Hint shown when practicing the back card (back → front), stored as a `card-hint-front` element on text. */
+  private getBackCardHintForRem(rem: PluginRem): string | undefined {
+    return this.getCardHintField(rem.text, 'card-hint-front');
+  }
+
+  /**
+   * Write a card hint as its own element. `card-hint-back` precedes the answer
+   * it clarifies; `card-hint-front` follows the question it clarifies (matches
+   * real /hint-authored Rems). Writing the hint value onto an existing content
+   * element would make RemNote render that whole element as the hint bubble.
+   */
+  private setCardHint(
+    richText: RichTextInterface,
+    field: 'card-hint-front' | 'card-hint-back',
+    hint: string
+  ): RichTextInterface {
+    const withoutExistingHint = richText.filter((element) => {
+      const record =
+        element && typeof element === 'object' ? (element as Record<string, unknown>) : undefined;
+      return !(record && record[field] === true);
+    });
+    const hintElement = { i: 'm', text: hint, [field]: true };
+    return (
+      field === 'card-hint-back'
+        ? [hintElement, ...withoutExistingHint]
+        : [...withoutExistingHint, hintElement]
+    ) as RichTextInterface;
   }
 
   private async getTitleAndDetail(rem: PluginRem): Promise<TitleDetailRenderResult> {
@@ -1943,6 +2150,9 @@ export class RemAdapter {
       this.getAncestors(rem, options.ancestorDepth),
     ]);
 
+    const frontCardHint = options.view === 'full' ? this.getFrontCardHintForRem(rem) : undefined;
+    const backCardHint = options.view === 'full' ? this.getBackCardHintForRem(rem) : undefined;
+
     const headline = this.formatHeadline(title, detail, remType);
 
     let content: string | undefined;
@@ -1986,6 +2196,8 @@ export class RemAdapter {
       ...(options.view !== 'compact' && tags.length > 0 ? { tags } : {}),
       remType,
       ...(options.view !== 'compact' && cardDirection ? { cardDirection } : {}),
+      ...(frontCardHint !== undefined ? { frontCardHint } : {}),
+      ...(backCardHint !== undefined ? { backCardHint } : {}),
       ...(content ? { content } : {}),
       ...(contentStructured ? { contentStructured } : {}),
       ...(contentProperties ? { contentProperties } : {}),
@@ -2200,6 +2412,9 @@ export class RemAdapter {
         view
       );
 
+      const frontCardHint = view === 'full' ? this.getFrontCardHintForRem(child) : undefined;
+      const backCardHint = view === 'full' ? this.getBackCardHintForRem(child) : undefined;
+
       results.push({
         remId: child._id,
         title,
@@ -2209,6 +2424,8 @@ export class RemAdapter {
         ...(view !== 'compact' && aliases.length > 0 ? { aliases } : {}),
         ...(view !== 'compact' && tags.length > 0 ? { tags } : {}),
         ...(view !== 'compact' && cardDirection ? { cardDirection } : {}),
+        ...(frontCardHint !== undefined ? { frontCardHint } : {}),
+        ...(backCardHint !== undefined ? { backCardHint } : {}),
         ...(children.length > 0 ? { children } : {}),
       });
     }
@@ -2328,6 +2545,90 @@ export class RemAdapter {
         )
       );
     }
+  }
+
+  private removeRichTextPrefix(
+    richText: RichTextInterface,
+    prefixPattern: RegExp
+  ): RichTextInterface {
+    let removed = false;
+    const result: RichTextInterface = [];
+    for (const element of richText) {
+      if (removed) {
+        result.push(element);
+        continue;
+      }
+      if (typeof element === 'string') {
+        const next = element.replace(prefixPattern, '');
+        removed = next !== element;
+        if (next) result.push(next);
+        continue;
+      }
+      if (element && typeof element === 'object' && 'text' in element) {
+        const text = typeof element.text === 'string' ? element.text : '';
+        const next = text.replace(prefixPattern, '');
+        removed = next !== text;
+        if (next) result.push({ ...element, text: next });
+        continue;
+      }
+      result.push(element);
+    }
+    return result;
+  }
+
+  /**
+   * Apply /extra and /hint child syntax to freshly markdown-created Rems:
+   * - `/extra <text>` becomes a native Extra Card Detail powerup Rem (a
+   *   same-name tag is NOT a detail; only the powerup counts for cards).
+   * - `/hint <text>` nested under a flashcard Rem becomes card-hint metadata
+   *   on the parent (bare /hint is the default forward-practice hint,
+   *   `card-hint-back`, scoped to the answer portion for `>>` cards) and the
+   *   hint child Rem is removed.
+   */
+  private async applyEnhancedCardChildSyntax(rems: PluginRem[]): Promise<PluginRem[]> {
+    const keptRems: PluginRem[] = [];
+    for (const rem of rems) {
+      const text = await this.extractText(rem.text);
+      if (/^\/extra(?:\s|$)/.test(text)) {
+        await rem.setText(this.removeRichTextPrefix(rem.text ?? [], /^\/extra\s*/));
+        await rem.addPowerup(BuiltInPowerupCodes.ExtraCardDetail);
+        keptRems.push(rem);
+        continue;
+      }
+      if (/^\/hint(?:\s|$)/.test(text)) {
+        const parent = await this.getParentRem(rem);
+        if (!parent) {
+          throw new Error('/hint must be nested under a flashcard Rem');
+        }
+        const hint = text.replace(/^\/hint\s*/, '');
+        if (parent.backText && parent.backText.length > 0) {
+          // Classic Basic card: the answer lives in backText, and the front
+          // hint is a card-hint-back element preceding it there.
+          await parent.setBackText(this.setCardHint(parent.backText, 'card-hint-back', hint));
+        } else {
+          const parentText = parent.text ?? [];
+          const delimiterIndex = this.getCardDelimiterIndex(parentText);
+          const newParentText =
+            delimiterIndex >= 0
+              ? ([
+                  ...parentText.slice(0, delimiterIndex + 1),
+                  ...this.setCardHint(
+                    parentText.slice(delimiterIndex + 1) as RichTextInterface,
+                    'card-hint-back',
+                    hint
+                  ),
+                ] as RichTextInterface)
+              : this.setCardHint(parentText, 'card-hint-back', hint);
+          await parent.setText(newParentText);
+        }
+        await rem.remove();
+        continue;
+      }
+      keptRems.push(rem);
+    }
+    return await Promise.all(
+      keptRems.map(async (rem) => (await this.plugin.rem.findOne(rem._id)) ?? rem)
+    );
   }
 
   private async parseMarkdownWithIdReferenceTokens(markdown: string): Promise<RichTextInterface> {
@@ -2512,6 +2813,44 @@ export class RemAdapter {
     return propertyRem;
   }
 
+  private withHighlight(
+    richText: RichTextInterface,
+    highlight: string | number | null
+  ): RichTextInterface {
+    // RemNote markdown has no highlight syntax (== is card-delimiter syntax),
+    // so set/remove the stored highlight field (h) on text elements directly.
+    // Reference and other non-text elements are left untouched.
+    return richText.map((element) => {
+      if (typeof element === 'string') {
+        return highlight === null ? element : { i: 'm', text: element, h: highlight };
+      }
+      if (element && typeof element === 'object' && (element as { i?: unknown }).i === 'm') {
+        const next = { ...(element as unknown as Record<string, unknown>) };
+        if (highlight === null) {
+          delete next.h;
+        } else {
+          next.h = highlight;
+        }
+        return next;
+      }
+      return element;
+    }) as RichTextInterface;
+  }
+
+  private async requireAliasOfRem(rem: PluginRem, aliasId: string): Promise<void> {
+    const aliasRems = await rem.getAliases();
+    if (!aliasRems.some((aliasRem) => aliasRem._id === aliasId)) {
+      throw new Error(`Alias ${aliasId} is not an alias of rem ${rem._id}`);
+    }
+  }
+
+  private createAliasReferenceRichText(remId: string, aliasId: string): RichTextInterface {
+    // Mirrors the stored shape RemNote uses for alias references
+    // (RichTextElementRemInterface with _id = primary Rem, aliasId = alias Rem).
+    // The SDK rich-text builder has no alias form, so construct it directly.
+    return ['', { i: 'q', _id: remId, aliasId, pin: false }, ''] as unknown as RichTextInterface;
+  }
+
   private async normalizeSetPropertyValue(
     value: unknown
   ): Promise<{ kind: SetPropertyValue['kind']; richText: RichTextInterface | undefined }> {
@@ -2536,6 +2875,14 @@ export class RemAdapter {
         const targetRem = await this.plugin.rem.findOne(targetRemId);
         if (!targetRem) {
           throw new Error(`Reference note not found: ${targetRemId}`);
+        }
+        if (valueRecord.aliasId !== undefined) {
+          const aliasId = this.requireNonEmptyString(valueRecord.aliasId, 'value.aliasId');
+          await this.requireAliasOfRem(targetRem, aliasId);
+          return {
+            kind: 'rem_reference',
+            richText: this.createAliasReferenceRichText(targetRemId, aliasId),
+          };
         }
         return {
           kind: 'rem_reference',
@@ -2723,6 +3070,7 @@ export class RemAdapter {
 
     // Return all created Rems (all descendants in the tree except the dummy root).
     const createdRems = tree.slice(1);
+    const refreshedRems: PluginRem[] = [];
     for (const rem of createdRems) {
       this.logDiagnosticTrace(diagnosticTrace, 'id_reference_patch:start', {
         remId: rem._id,
@@ -2732,13 +3080,16 @@ export class RemAdapter {
       this.logDiagnosticTrace(diagnosticTrace, 'id_reference_patch:done', {
         remId: rem._id,
       });
+      refreshedRems.push((await this.plugin.rem.findOne(rem._id)) ?? rem);
     }
 
+    const enhancedRems = await this.applyEnhancedCardChildSyntax(refreshedRems);
+
     this.logDiagnosticTrace(diagnosticTrace, 'markdown_tree:done', {
-      createdRemCount: createdRems.length,
-      createdRemIds: createdRems.map((rem) => rem._id),
+      createdRemCount: enhancedRems.length,
+      createdRemIds: enhancedRems.map((rem) => rem._id),
     });
-    return createdRems;
+    return enhancedRems;
   }
 
   private async getInsertPosition(params: InsertChildrenParams): Promise<number> {
@@ -2789,22 +3140,29 @@ export class RemAdapter {
       throw new Error(`siblingRemId must not be provided when position is ${position}`);
     }
 
-    const children = (await parent.getChildrenRem()).filter((child) => child._id !== movingRemId);
+    const allChildren = await parent.getChildrenRem();
+    const oldIndex = allChildren.findIndex((child) => child._id === movingRemId);
+    const children = allChildren.filter((child) => child._id !== movingRemId);
 
+    let finalIndex: number;
     if (position === 'first') {
-      return 0;
+      finalIndex = 0;
+    } else if (position === 'last') {
+      finalIndex = children.length;
+    } else {
+      const siblingIndex = children.findIndex((child) => child._id === siblingRemId);
+      if (siblingIndex === -1) {
+        throw new Error(`Sibling note not found under parent ${parent._id}: ${siblingRemId}`);
+      }
+      finalIndex = position === 'before' ? siblingIndex : siblingIndex + 1;
     }
 
-    if (position === 'last') {
-      return children.length;
-    }
-
-    const siblingIndex = children.findIndex((child) => child._id === siblingRemId);
-    if (siblingIndex === -1) {
-      throw new Error(`Sibling note not found under parent ${parent._id}: ${siblingRemId}`);
-    }
-
-    return position === 'before' ? siblingIndex : siblingIndex + 1;
+    // The SDK's setParent position addresses a gap in the *current* sibling
+    // list, counted before the moving Rem is removed. Our finalIndex addresses
+    // the post-removal list, so a downward same-parent move (oldIndex before
+    // finalIndex) must skip the moving Rem's own slot by one. Cross-parent
+    // moves (oldIndex === -1) need no adjustment.
+    return finalIndex + (oldIndex >= 0 && oldIndex < finalIndex ? 1 : 0);
   }
 
   private async assertNotMovingUnderDescendant(
@@ -3126,6 +3484,11 @@ export class RemAdapter {
     tags?: TagInfo[];
     remType: RemClassification;
     cardDirection?: CardDirection;
+    frontCardHint?: string;
+    backCardHint?: string;
+    features?: ControlledRemFeatures;
+    rawText?: unknown[];
+    rawBackText?: unknown[];
     content?: string;
     contentStructured?: StructuredContentNode[];
     contentProperties?: ContentProperties;
@@ -3174,6 +3537,16 @@ export class RemAdapter {
       ? this.extractRootMedia(rem).map((record) => record.metadata)
       : undefined;
 
+    // Full views additionally expose card hints, controlled powerup features,
+    // and the raw rich-text arrays — the rendered fields cannot represent
+    // formatting-level data (e.g. card hint markers), which has made hint
+    // bugs invisible to API round-trips.
+    const frontCardHint = view === 'full' ? this.getFrontCardHintForRem(rem) : undefined;
+    const backCardHint = view === 'full' ? this.getBackCardHintForRem(rem) : undefined;
+    const features = view === 'full' ? await this.getControlledRemFeatures(rem) : undefined;
+    const rawText = view === 'full' ? ((rem.text ?? []) as unknown[]) : undefined;
+    const rawBackText = view === 'full' ? ((rem.backText ?? []) as unknown[]) : undefined;
+
     let content: string | undefined;
     let contentStructured: StructuredContentNode[] | undefined;
     let contentProperties: ContentProperties | undefined;
@@ -3214,6 +3587,11 @@ export class RemAdapter {
       ...(view !== 'compact' && tags.length > 0 ? { tags } : {}),
       remType,
       ...(view !== 'compact' && cardDirection ? { cardDirection } : {}),
+      ...(frontCardHint !== undefined ? { frontCardHint } : {}),
+      ...(backCardHint !== undefined ? { backCardHint } : {}),
+      ...(features ? { features } : {}),
+      ...(rawText !== undefined ? { rawText } : {}),
+      ...(rawBackText !== undefined ? { rawBackText } : {}),
       ...(content !== undefined ? { content } : {}),
       ...(contentStructured ? { contentStructured } : {}),
       ...(contentProperties ? { contentProperties } : {}),
@@ -3387,6 +3765,113 @@ export class RemAdapter {
     };
   }
 
+  private async countDescendantsForDelete(
+    rem: PluginRem
+  ): Promise<{ childCount: number; descendantCount: number; truncated: boolean }> {
+    const children = await rem.getChildrenRem();
+    const childCount = children.length;
+
+    const getDescendants = (rem as unknown as { getDescendants?: () => Promise<PluginRem[]> })
+      .getDescendants;
+    if (typeof getDescendants === 'function') {
+      const descendants = await getDescendants.call(rem);
+      const descendantCount = descendants?.length ?? 0;
+      return {
+        childCount,
+        descendantCount: Math.min(descendantCount, DELETE_DESCENDANT_COUNT_LIMIT),
+        truncated: descendantCount > DELETE_DESCENDANT_COUNT_LIMIT,
+      };
+    }
+
+    // Fallback for SDK surfaces without getDescendants(): breadth-first walk.
+    let descendantCount = childCount;
+    let truncated = false;
+    const queue: PluginRem[] = [...children];
+    while (queue.length > 0) {
+      const current = queue.shift() as PluginRem;
+      const grandchildren = await current.getChildrenRem();
+      descendantCount += grandchildren.length;
+      queue.push(...grandchildren);
+      if (descendantCount >= DELETE_DESCENDANT_COUNT_LIMIT) {
+        truncated = true;
+        break;
+      }
+    }
+    return { childCount, descendantCount, truncated };
+  }
+
+  /**
+   * Permanently delete a Rem and all of its descendants (no undo, no trash).
+   * Dry-run by default: previews report the descendant count; a real deletion
+   * of a Rem with descendants additionally requires expectedDescendantCount
+   * from the preview. Gated by both acceptWriteOperations and the separate
+   * acceptDeleteOperation setting (default off).
+   */
+  async deleteNote(params: DeleteNoteParams): Promise<DeleteNoteResult> {
+    if (!this.settings.acceptWriteOperations) {
+      throw new Error('Write operations are disabled in Automation Bridge settings');
+    }
+    if (!this.settings.acceptDeleteOperation) {
+      throw new Error('Delete operation is disabled in Automation Bridge settings');
+    }
+
+    const remId = this.requireString(params.remId, 'remId');
+    const dryRun = params.dryRun !== false;
+
+    const rem = await this.plugin.rem.findOne(remId);
+    if (!rem) {
+      throw new Error(`Note not found: ${remId}`);
+    }
+
+    const [{ title }, parentContext, counts] = await Promise.all([
+      this.getTitleAndDetail(rem),
+      this.getParentContext(rem),
+      this.countDescendantsForDelete(rem),
+    ]);
+
+    if (params.expectedTitle !== undefined && params.expectedTitle !== title) {
+      throw new Error(
+        `Current title does not match expectedTitle: expected "${params.expectedTitle}", got "${title}"`
+      );
+    }
+
+    const result: DeleteNoteResult = {
+      remId,
+      title,
+      dryRun,
+      deleted: false,
+      ...(parentContext.parentRemId ? { parentRemId: parentContext.parentRemId } : {}),
+      ...(parentContext.parentTitle ? { parentTitle: parentContext.parentTitle } : {}),
+      childCount: counts.childCount,
+      descendantCount: counts.descendantCount,
+      ...(counts.truncated ? { descendantCountTruncated: true } : {}),
+    };
+
+    if (dryRun) {
+      return result;
+    }
+
+    if (counts.descendantCount > 0) {
+      if (params.expectedDescendantCount === undefined) {
+        throw new Error(
+          `This note has ${counts.descendantCount} descendant note(s) that will be deleted too. ` +
+            'Run with dryRun first and pass expectedDescendantCount to confirm.'
+        );
+      }
+      if (counts.truncated || params.expectedDescendantCount !== counts.descendantCount) {
+        throw new Error(
+          `Descendant count does not match expectedDescendantCount: expected ${params.expectedDescendantCount}, got ${counts.descendantCount}${counts.truncated ? '+' : ''}`
+        );
+      }
+    }
+
+    await this.runInTransaction(async () => {
+      await rem.remove();
+    });
+
+    return { ...result, deleted: true };
+  }
+
   /**
    * Update an existing note
    */
@@ -3404,8 +3889,13 @@ export class RemAdapter {
     const removeAliases = this.parseAliases(params.removeAliases, 'removeAliases');
     this.rejectOverlappingAliasChanges(addAliases, removeAliases);
 
-    if (title === undefined && addAliases.length === 0 && removeAliases.length === 0) {
-      throw new Error('update_note requires title, addAliases, or removeAliases');
+    if (
+      title === undefined &&
+      addAliases.length === 0 &&
+      removeAliases.length === 0 &&
+      params.highlight === undefined
+    ) {
+      throw new Error('update_note requires title, addAliases, removeAliases, or highlight');
     }
 
     const rem = await this.plugin.rem.findOne(remId);
@@ -3426,7 +3916,36 @@ export class RemAdapter {
         await rem.setText(richText);
       }
       await this.updateAliasesOnRem(rem, addAliases, removeAliases, primaryTitle);
+      if (params.highlight !== undefined) {
+        const frontRichText = richText ?? rem.text;
+        if (frontRichText) {
+          await rem.setText(this.withHighlight(frontRichText, params.highlight));
+        }
+        if (rem.backText) {
+          await rem.setBackText(this.withHighlight(rem.backText, params.highlight));
+        }
+      }
     });
+
+    if (removeAliases.length > 0) {
+      // Some live RemNote builds do not unlink an alias when its Rem is
+      // removed via the SDK, even though remove() resolves successfully.
+      // Verify after the transaction commits (re-reading aliases inside
+      // the transaction can hang live) and fail loudly instead of
+      // reporting a removal that did not happen. Additions made in the
+      // same call stay committed; only the failed removals are reported.
+      const remainingAliasRems = await rem.getAliases();
+      const remainingNormalized = new Set<string>();
+      for (const aliasRem of remainingAliasRems) {
+        remainingNormalized.add(this.normalizeAliasText(await this.extractText(aliasRem.text)));
+      }
+      const stillPresent = removeAliases.filter((alias) => remainingNormalized.has(alias));
+      if (stillPresent.length > 0) {
+        throw new Error(
+          `Failed to remove alias(es): ${stillPresent.join(', ')} (alias still linked in RemNote after removal)`
+        );
+      }
+    }
 
     return { titles: [primaryTitle], remIds: [remId] };
   }
@@ -3685,6 +4204,63 @@ export class RemAdapter {
     });
   }
 
+  /**
+   * Map built-in powerup Rem IDs to their powerup codes. `addTag()` does not
+   * apply a powerup (it silently fails to persist powerup tags), so tag writes
+   * targeting a built-in powerup Rem must route through addPowerup instead.
+   */
+  private async getBuiltInPowerupCodeByRemId(): Promise<Map<string, string>> {
+    if (this.builtInPowerupCodeByRemId) {
+      return this.builtInPowerupCodeByRemId;
+    }
+    const byRemId = new Map<string, string>();
+    const powerupNamespace = (
+      this.plugin as unknown as {
+        powerup?: {
+          getPowerupByCode?: (code: string) => Promise<{ _id: string } | null | undefined>;
+        };
+      }
+    ).powerup;
+    if (powerupNamespace && typeof powerupNamespace.getPowerupByCode === 'function') {
+      await Promise.all(
+        Object.values(BuiltInPowerupCodes).map(async (code) => {
+          const powerupRem = await powerupNamespace.getPowerupByCode!(code);
+          if (powerupRem?._id) {
+            byRemId.set(powerupRem._id, code);
+          }
+        })
+      );
+    }
+    this.builtInPowerupCodeByRemId = byRemId;
+    return byRemId;
+  }
+
+  /**
+   * Resolve the powerup code for a tag Rem ID, or undefined for a regular tag.
+   * Throws for powerup Rems whose code cannot be resolved (custom powerups),
+   * where addTag would silently not persist.
+   */
+  private async resolvePowerupCodeForTagRem(tagRemId: string): Promise<string | undefined> {
+    const tagRem = await this.plugin.rem.findOne(tagRemId);
+    if (!tagRem) {
+      return undefined;
+    }
+    const isPowerup = (tagRem as unknown as { isPowerup?: () => Promise<boolean> }).isPowerup;
+    const powerup = typeof isPowerup === 'function' ? await isPowerup.call(tagRem) : false;
+    if (!powerup) {
+      return undefined;
+    }
+    const byRemId = await this.getBuiltInPowerupCodeByRemId();
+    const code = byRemId.get(tagRemId);
+    if (!code) {
+      throw new Error(
+        `Tag Rem ${tagRemId} is a custom powerup; its powerup code cannot be resolved by the bridge. ` +
+          'Use remnote_set_rem_features for built-in powerups (Extra Card Detail, Todo, Code).'
+      );
+    }
+    return code;
+  }
+
   async updateTags(params: UpdateTagsParams): Promise<{ titles: string[]; remIds: string[] }> {
     if (!this.settings.acceptWriteOperations) {
       throw new Error('Write operations are disabled in Automation Bridge settings');
@@ -3705,14 +4281,114 @@ export class RemAdapter {
     }
 
     for (const tagRemId of addTagRemIds) {
-      await rem.addTag(tagRemId);
+      const powerupCode = await this.resolvePowerupCodeForTagRem(tagRemId);
+      if (powerupCode) {
+        await rem.addPowerup(powerupCode);
+      } else {
+        await rem.addTag(tagRemId);
+      }
     }
 
     for (const tagRemId of removeTagRemIds) {
-      await rem.removeTag(tagRemId);
+      const powerupCode = await this.resolvePowerupCodeForTagRem(tagRemId);
+      if (powerupCode) {
+        await rem.removePowerup(powerupCode);
+      } else {
+        await rem.removeTag(tagRemId);
+      }
     }
 
     return { titles: [], remIds: [remId] };
+  }
+
+  /**
+   * Set controlled powerup/quote/list features on a Rem: Extra Card Detail,
+   * Todo status, Code language, quote/list-item flags, and applied template.
+   * Only fields present in params are touched; at least one is required.
+   * Returns the full post-write feature readback.
+   */
+  async setRemFeatures(params: SetRemFeaturesParams): Promise<SetRemFeaturesResult> {
+    if (!this.settings.acceptWriteOperations) {
+      throw new Error('Write operations are disabled in Automation Bridge settings');
+    }
+
+    const remId = this.requireString(params.remId, 'remId');
+    const hasFeatureField =
+      params.isExtraCardDetail !== undefined ||
+      params.todoStatus !== undefined ||
+      params.codeLanguage !== undefined ||
+      params.isQuote !== undefined ||
+      params.isListItem !== undefined ||
+      params.templateRemId !== undefined;
+    if (!hasFeatureField) {
+      throw new Error(
+        'set_rem_features requires at least one of isExtraCardDetail, todoStatus, codeLanguage, isQuote, isListItem, templateRemId'
+      );
+    }
+
+    const rem = await this.plugin.rem.findOne(remId);
+    if (!rem) {
+      throw new Error(`Note not found: ${remId}`);
+    }
+
+    if (params.isExtraCardDetail !== undefined) {
+      if (params.isExtraCardDetail) {
+        await rem.addPowerup(BuiltInPowerupCodes.ExtraCardDetail);
+      } else {
+        await rem.removePowerup(BuiltInPowerupCodes.ExtraCardDetail);
+      }
+    }
+
+    if (params.todoStatus !== undefined) {
+      if (params.todoStatus === 'clear') {
+        await rem.removePowerup(BuiltInPowerupCodes.Todo);
+      } else if (params.todoStatus === 'todo' || params.todoStatus === 'finished') {
+        await rem.addPowerup(BuiltInPowerupCodes.Todo);
+        await rem.setPowerupProperty(BuiltInPowerupCodes.Todo, 'Status', [
+          params.todoStatus === 'finished' ? 'Finished' : 'Todo',
+        ]);
+      } else {
+        throw new Error('todoStatus must be one of todo, finished, clear');
+      }
+    }
+
+    if (params.codeLanguage !== undefined) {
+      if (params.codeLanguage === null) {
+        await rem.removePowerup(BuiltInPowerupCodes.Code);
+      } else {
+        const language = this.requireString(params.codeLanguage, 'codeLanguage');
+        await rem.addPowerup(BuiltInPowerupCodes.Code);
+        await rem.setPowerupProperty(BuiltInPowerupCodes.Code, 'Language', [language]);
+      }
+    }
+
+    if (params.isQuote !== undefined) {
+      await rem.setIsQuote(this.requireBoolean(params.isQuote, 'isQuote'));
+    }
+
+    if (params.isListItem !== undefined) {
+      await rem.setIsListItem(this.requireBoolean(params.isListItem, 'isListItem'));
+    }
+
+    if (params.templateRemId !== undefined) {
+      if (params.templateRemId === null) {
+        await rem.removePowerup(BuiltInPowerupCodes.AppliedTemplates);
+      } else {
+        const templateRemId = this.requireString(params.templateRemId, 'templateRemId');
+        const template = await this.plugin.rem.findOne(templateRemId);
+        if (!template) {
+          throw new Error(`Template note not found: ${templateRemId}`);
+        }
+        await rem.addPowerup(BuiltInPowerupCodes.AppliedTemplates);
+        await rem.setPowerupProperty(
+          BuiltInPowerupCodes.AppliedTemplates,
+          'Templates',
+          await this.plugin.richText.rem(template).value()
+        );
+      }
+    }
+
+    return { remId, ...(await this.getControlledRemFeatures(rem)) };
   }
 
   async setProperty(params: SetPropertyParams): Promise<SetPropertyResult> {
@@ -3848,19 +4524,50 @@ export class RemAdapter {
   /**
    * Get plugin status
    */
+  private async getExposedPowerupRemIds(): Promise<Record<string, string>> {
+    if (this.exposedPowerupRemIdsByCode) {
+      return this.exposedPowerupRemIdsByCode;
+    }
+    const result: Record<string, string> = {};
+    const powerupNamespace = (
+      this.plugin as unknown as {
+        powerup?: {
+          getPowerupByCode?: (code: string) => Promise<{ _id: string } | null | undefined>;
+        };
+      }
+    ).powerup;
+    if (powerupNamespace && typeof powerupNamespace.getPowerupByCode === 'function') {
+      await Promise.all(
+        EXPOSED_POWERUP_CODES.map(async (code) => {
+          const powerupRem = await powerupNamespace.getPowerupByCode!(code);
+          if (powerupRem?._id) {
+            result[code] = powerupRem._id;
+          }
+        })
+      );
+    }
+    this.exposedPowerupRemIdsByCode = result;
+    return result;
+  }
+
   async getStatus(): Promise<{
     connected: boolean;
     pluginVersion: string;
     knowledgeBaseId?: string;
     acceptWriteOperations: boolean;
     acceptReplaceOperation: boolean;
+    acceptDeleteOperation: boolean;
+    powerupRemIds: Record<string, string>;
   }> {
+    const powerupRemIds = await this.getExposedPowerupRemIds();
     return {
       connected: true,
       pluginVersion: __PLUGIN_VERSION__,
       knowledgeBaseId: undefined,
       acceptWriteOperations: this.settings.acceptWriteOperations,
       acceptReplaceOperation: this.settings.acceptReplaceOperation,
+      acceptDeleteOperation: this.settings.acceptDeleteOperation,
+      powerupRemIds,
     };
   }
 }

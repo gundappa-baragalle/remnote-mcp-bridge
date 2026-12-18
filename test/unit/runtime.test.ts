@@ -1,4 +1,10 @@
-import { FocusEvents, RemType, SidebarEvents, WindowEvents } from '@remnote/plugin-sdk';
+import {
+  FocusEvents,
+  RemType,
+  SettingEvents,
+  SidebarEvents,
+  WindowEvents,
+} from '@remnote/plugin-sdk';
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import {
   initializeBridgeRuntime,
@@ -23,6 +29,7 @@ import {
   SETTING_WS_URL,
   SETTING_ACCEPT_WRITE_OPERATIONS,
   SETTING_ACCEPT_REPLACE_OPERATION,
+  SETTING_ACCEPT_DELETE_OPERATION,
   SETTING_AUTO_TAG_ENABLED,
   SETTING_AUTO_TAG_REM_ID,
   SETTING_JOURNAL_PREFIX,
@@ -149,6 +156,139 @@ describe('Bridge runtime', () => {
     expect((await createdRem!.getAliases()).map((alias) => alias.text)).toEqual([
       ['Updated Alias'],
     ]);
+
+    const highlightResultPromise = new Promise<DevToolsResultDetail>((resolve) => {
+      window.addEventListener(
+        DEVTOOLS_RESULT_EVENT,
+        (event) => resolve((event as CustomEvent<DevToolsResultDetail>).detail),
+        { once: true }
+      );
+    });
+    window.dispatchEvent(
+      new CustomEvent(DEVTOOLS_EXECUTE_EVENT, {
+        detail: {
+          id: 'devtools-update-highlight',
+          action: 'update_note',
+          payload: {
+            remId: createdRem!._id,
+            highlight: 3,
+          },
+        },
+      })
+    );
+
+    expect((await highlightResultPromise).ok).toBe(true);
+    expect(createdRem!.text).toEqual([{ i: 'm', text: 'Background runtime note', h: 3 }]);
+  });
+
+  it('serializes bridge actions FIFO while exempting get_status', async () => {
+    plugin.setTestSetting(SETTING_WS_URL, 'ws://127.0.0.1:3002');
+    runtime = await initializeBridgeRuntime(plugin as unknown as never);
+    await wait(10);
+
+    const order: string[] = [];
+    let releaseCreate!: () => void;
+    const createGate = new Promise<void>((resolve) => {
+      releaseCreate = resolve;
+    });
+    const createSpy = vi.spyOn(RemAdapter.prototype, 'createNote').mockImplementation(async () => {
+      order.push('create-started');
+      await createGate;
+      order.push('create-finished');
+      return { remIds: ['queued_rem'], titles: ['Queued'] };
+    });
+    const updateSpy = vi.spyOn(RemAdapter.prototype, 'updateNote').mockImplementation(async () => {
+      order.push('update-started');
+      return { remIds: ['queued_rem'], titles: ['Queued'] };
+    });
+
+    const results = new Map<string, DevToolsResultDetail>();
+    const collect = (event: Event) => {
+      const detail = (event as CustomEvent<DevToolsResultDetail>).detail;
+      results.set(detail.id, detail);
+    };
+    window.addEventListener(DEVTOOLS_RESULT_EVENT, collect);
+
+    const dispatch = (id: string, action: string, payload: Record<string, unknown>) =>
+      window.dispatchEvent(
+        new CustomEvent(DEVTOOLS_EXECUTE_EVENT, { detail: { id, action, payload } })
+      );
+
+    try {
+      dispatch('queue-create', 'create_note', { title: 'Queued' });
+      dispatch('queue-update', 'update_note', { remId: 'queued_rem', title: 'Renamed' });
+      await wait(30);
+
+      // The update must not start while the create is still in flight.
+      expect(order).toEqual(['create-started']);
+      expect(createSpy).toHaveBeenCalledTimes(1);
+      expect(updateSpy).not.toHaveBeenCalled();
+
+      // get_status bypasses the queue.
+      dispatch('queue-status', 'get_status', {});
+      await wait(30);
+      expect(results.get('queue-status')?.ok).toBe(true);
+      expect(results.has('queue-create')).toBe(false);
+
+      releaseCreate();
+      for (let i = 0; i < 50 && results.size < 3; i++) {
+        await wait(10);
+      }
+
+      expect(results.get('queue-create')?.ok).toBe(true);
+      expect(results.get('queue-update')?.ok).toBe(true);
+      expect(order).toEqual(['create-started', 'create-finished', 'update-started']);
+    } finally {
+      window.removeEventListener(DEVTOOLS_RESULT_EVENT, collect);
+      createSpy.mockRestore();
+      updateSpy.mockRestore();
+    }
+  });
+
+  it('applies plugin setting changes immediately without opening the sidebar panel', async () => {
+    plugin.setTestSetting(SETTING_WS_URL, 'ws://127.0.0.1:3002');
+    plugin.setTestSetting(SETTING_ACCEPT_DELETE_OPERATION, false);
+    runtime = await initializeBridgeRuntime(plugin as unknown as never);
+    await wait(10);
+
+    const getStatus = async (id: string) =>
+      new Promise<DevToolsResultDetail>((resolve) => {
+        window.addEventListener(
+          DEVTOOLS_RESULT_EVENT,
+          (event) => resolve((event as CustomEvent<DevToolsResultDetail>).detail),
+          { once: true }
+        );
+        window.dispatchEvent(
+          new CustomEvent(DEVTOOLS_EXECUTE_EVENT, {
+            detail: { id, action: 'get_status', payload: {} },
+          })
+        );
+      });
+
+    const before = await getStatus('status-before-setting-change');
+    expect(before.ok).toBe(true);
+    expect((before.result as { acceptDeleteOperation?: boolean }).acceptDeleteOperation).toBe(
+      false
+    );
+
+    plugin.setTestSetting(SETTING_ACCEPT_DELETE_OPERATION, true);
+    plugin.emitEvent(
+      SettingEvents.SettingChanged,
+      { id: SETTING_ACCEPT_DELETE_OPERATION },
+      SETTING_ACCEPT_DELETE_OPERATION
+    );
+    await wait(20);
+
+    const after = await getStatus('status-after-setting-change');
+    expect((after.result as { acceptDeleteOperation?: boolean }).acceptDeleteOperation).toBe(true);
+
+    const removeListenerSpy = vi.spyOn(plugin.event, 'removeListener');
+    shutdownBridgeRuntime();
+    expect(removeListenerSpy).toHaveBeenCalledWith(
+      SettingEvents.SettingChanged,
+      SETTING_ACCEPT_DELETE_OPERATION,
+      expect.any(Function)
+    );
   });
 
   it('handles read_table action via devtools request', async () => {

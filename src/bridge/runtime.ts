@@ -1,6 +1,12 @@
 declare const __PLUGIN_VERSION__: string;
 
-import { FocusEvents, SidebarEvents, type ReactRNPlugin, WindowEvents } from '@remnote/plugin-sdk';
+import {
+  FocusEvents,
+  SettingEvents,
+  SidebarEvents,
+  type ReactRNPlugin,
+  WindowEvents,
+} from '@remnote/plugin-sdk';
 import { RemAdapter } from '../api/rem-adapter';
 import {
   type BridgeRequest,
@@ -10,7 +16,11 @@ import {
   type RetryPhase,
   WebSocketClient,
 } from './websocket-client';
-import { type AutomationBridgeSettings, readAutomationBridgeSettings } from '../settings';
+import {
+  AUTOMATION_BRIDGE_SETTING_IDS,
+  type AutomationBridgeSettings,
+  readAutomationBridgeSettings,
+} from '../settings';
 import {
   registerDevToolsBridgeExecutor,
   type DevToolsExecutorConfig,
@@ -87,6 +97,7 @@ class BridgeRuntimeController implements BridgeRuntime {
   private unregisterDevTools: (() => void) | null = null;
   private unregisterUiBridge: (() => void) | null = null;
   private windowListeners: Array<() => void> = [];
+  private settingsListeners: Array<() => void> = [];
   private settings: AutomationBridgeSettings;
   private status: ConnectionStatus = 'disconnected';
   private retryPhase: RetryPhase = 'idle';
@@ -99,6 +110,7 @@ class BridgeRuntimeController implements BridgeRuntime {
   };
   private history: HistoryEntry[] = [];
   private historyIdCounter = 0;
+  private actionQueue: Promise<void> = Promise.resolve();
   private lastConnectedAt?: number;
   private lastAutoNudgeAt?: number;
   private lastSuppressedAutoNudgeAt?: number;
@@ -124,6 +136,7 @@ class BridgeRuntimeController implements BridgeRuntime {
     this.registerDevToolsExecutor();
     this.registerUiBridge();
     this.registerLifecycleNudges();
+    this.registerSettingsListeners();
     this.wsClient.connect();
     this.addLog(`Connecting to automation bridge server at ${this.settings.wsUrl}...`, 'info');
   }
@@ -233,6 +246,8 @@ class BridgeRuntimeController implements BridgeRuntime {
     this.unregisterUiBridge = null;
     this.windowListeners.forEach((cleanup) => cleanup());
     this.windowListeners = [];
+    this.settingsListeners.forEach((cleanup) => cleanup());
+    this.settingsListeners = [];
     this.wsClient.disconnect();
     this.listeners.clear();
   }
@@ -297,7 +312,23 @@ class BridgeRuntimeController implements BridgeRuntime {
     this.listeners.forEach((listener) => listener(snapshot));
   }
 
+  // Serialize bridge actions FIFO: concurrent MCP/CLI clients must not
+  // interleave SDK mutations (and a queued action's server-side timeout
+  // starts when it is actually dispatched). get_status is exempt — it only
+  // reads local settings and must stay responsive behind long writes.
   private readonly handleRequest = async (request: BridgeRequest): Promise<unknown> => {
+    if (request.action === 'get_status') {
+      return await this.dispatchRequest(request);
+    }
+    const run = this.actionQueue.then(() => this.dispatchRequest(request));
+    this.actionQueue = run.then(
+      () => undefined,
+      () => undefined
+    );
+    return await run;
+  };
+
+  private readonly dispatchRequest = async (request: BridgeRequest): Promise<unknown> => {
     const payload = request.payload;
     this.addLog(`Received action: ${request.action}`, 'info');
 
@@ -420,6 +451,7 @@ class BridgeRuntimeController implements BridgeRuntime {
           title: payload.title as string | undefined,
           addAliases: payload.addAliases as string[] | undefined,
           removeAliases: payload.removeAliases as string[] | undefined,
+          highlight: payload.highlight as string | number | null | undefined,
         });
         this.stats = { ...this.stats, updated: this.stats.updated + 1 };
         this.addHistoryEntry('update', result.titles || ['Note updated'], result.remIds);
@@ -478,6 +510,21 @@ class BridgeRuntimeController implements BridgeRuntime {
         return result;
       }
 
+      case 'delete_note': {
+        const result = await this.adapter.deleteNote({
+          remId: payload.remId as string,
+          dryRun: payload.dryRun as boolean | undefined,
+          expectedTitle: payload.expectedTitle as string | undefined,
+          expectedDescendantCount: payload.expectedDescendantCount as number | undefined,
+        });
+        if (result.deleted) {
+          this.stats = { ...this.stats, updated: this.stats.updated + 1 };
+          this.addHistoryEntry('update', [`Deleted ${result.title}`], [result.remId]);
+          this.emit();
+        }
+        return result;
+      }
+
       case 'replace_children': {
         const result = await this.adapter.replaceChildren({
           parentRemId: payload.parentRemId as string,
@@ -513,6 +560,22 @@ class BridgeRuntimeController implements BridgeRuntime {
         });
         this.stats = { ...this.stats, updated: this.stats.updated + 1 };
         this.addHistoryEntry('update', ['Property updated'], [result.remId]);
+        this.emit();
+        return result;
+      }
+
+      case 'set_rem_features': {
+        const result = await this.adapter.setRemFeatures({
+          remId: payload.remId as string,
+          isExtraCardDetail: payload.isExtraCardDetail as boolean | undefined,
+          todoStatus: payload.todoStatus as 'todo' | 'finished' | 'clear' | undefined,
+          codeLanguage: payload.codeLanguage as string | null | undefined,
+          isQuote: payload.isQuote as boolean | undefined,
+          isListItem: payload.isListItem as boolean | undefined,
+          templateRemId: payload.templateRemId as string | null | undefined,
+        });
+        this.stats = { ...this.stats, updated: this.stats.updated + 1 };
+        this.addHistoryEntry('update', ['Rem features updated'], [result.remId]);
         this.emit();
         return result;
       }
@@ -583,6 +646,38 @@ class BridgeRuntimeController implements BridgeRuntime {
       this.windowListeners.push(() =>
         document.removeEventListener('visibilitychange', visibilityListener)
       );
+    }
+  }
+
+  // Apply plugin setting changes immediately, even when the sidebar panel
+  // widget is not mounted. The widget's tracker also pushes update_settings
+  // when visible, but settings toggles (e.g. acceptDeleteOperation) must take
+  // effect without requiring the user to open a panel.
+  private registerSettingsListeners(): void {
+    const refresh = (): void => {
+      void this.refreshSettingsFromPlugin();
+    };
+
+    for (const settingId of AUTOMATION_BRIDGE_SETTING_IDS) {
+      this.plugin.event.addListener(SettingEvents.SettingChanged, settingId, refresh);
+      this.settingsListeners.push(() =>
+        this.plugin.event.removeListener(SettingEvents.SettingChanged, settingId, refresh)
+      );
+    }
+  }
+
+  private async refreshSettingsFromPlugin(): Promise<void> {
+    try {
+      const nextSettings = await readAutomationBridgeSettings(this.plugin);
+      if (JSON.stringify(nextSettings) === JSON.stringify(this.settings)) {
+        return;
+      }
+      console.log(withScopedLogPrefix('runtime', 'Plugin settings changed; applying update'));
+      this.addLog('Plugin settings changed; applying updated settings', 'info');
+      this.updateSettings(nextSettings);
+    } catch (error) {
+      console.log(withScopedLogPrefix('runtime', `Failed to refresh plugin settings: ${error}`));
+      this.addLog(`Failed to refresh plugin settings: ${error}`, 'warn');
     }
   }
 

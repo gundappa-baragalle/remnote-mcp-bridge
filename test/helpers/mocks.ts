@@ -110,6 +110,11 @@ export class MockRem {
   private _propertyType: string | undefined;
   private _tagPropertyValues = new Map<string, RichTextInterface>();
   private _isTable = false;
+  private _isPowerup = false;
+  private _isQuote = false;
+  private _isListItem = false;
+  private _powerupProperties = new Map<string, RichTextInterface>();
+  private _powerupPropertyRems = new Map<string, MockRem>();
 
   constructor(id: string, text: string) {
     this._id = id;
@@ -202,6 +207,73 @@ export class MockRem {
     return this._powerups.includes(code);
   }
 
+  async addPowerup(code: string): Promise<void> {
+    if (!this._powerups.includes(code)) {
+      this._powerups.push(code);
+    }
+  }
+
+  async removePowerup(code: string): Promise<void> {
+    this._powerups = this._powerups.filter((c) => c !== code);
+  }
+
+  /** Configure mock to behave as a powerup Rem */
+  setIsPowerupMock(val: boolean): void {
+    this._isPowerup = val;
+  }
+
+  async isPowerup(): Promise<boolean> {
+    return this._isPowerup;
+  }
+
+  async setPowerupProperty(code: string, slot: string, value: RichTextInterface): Promise<void> {
+    this._powerupProperties.set(`${code}:${slot}`, value);
+  }
+
+  async getPowerupProperty(code: string, slot: string): Promise<string | undefined> {
+    const value = this._powerupProperties.get(`${code}:${slot}`);
+    if (!value) return undefined;
+    return value
+      .map((el) => (typeof el === 'string' ? el : ((el as { text?: string }).text ?? '')))
+      .join('');
+  }
+
+  async getPowerupPropertyAsRem(code: string, slot: string): Promise<MockRem | undefined> {
+    return this._powerupPropertyRems.get(`${code}:${slot}`);
+  }
+
+  /** Register the Rem returned by getPowerupPropertyAsRem(code, slot) for this Rem */
+  setPowerupPropertyRemMock(code: string, slot: string, rem: MockRem): void {
+    this._powerupPropertyRems.set(`${code}:${slot}`, rem);
+  }
+
+  async isQuote(): Promise<boolean> {
+    return this._isQuote;
+  }
+
+  async setIsQuote(val: boolean): Promise<void> {
+    this._isQuote = val;
+  }
+
+  async isListItem(): Promise<boolean> {
+    return this._isListItem;
+  }
+
+  async setIsListItem(val: boolean): Promise<void> {
+    this._isListItem = val;
+  }
+
+  async getDescendants(): Promise<MockRem[]> {
+    const result: MockRem[] = [];
+    const queue = [...this.children];
+    while (queue.length > 0) {
+      const current = queue.shift() as MockRem;
+      result.push(current);
+      queue.push(...current.children);
+    }
+    return result;
+  }
+
   async getPracticeDirection(): Promise<'forward' | 'backward' | 'both' | 'none'> {
     return this._practiceDirection;
   }
@@ -286,18 +358,25 @@ export class MockRem {
     parent: PluginRem | MockRem | null,
     positionAmongstSiblings?: number
   ): Promise<void> {
+    const newParent = parent as MockRem | null;
+    // Real SDK semantics: positionAmongstSiblings addresses a gap in the
+    // *current* sibling list, counted before the moving Rem is removed.
+    // A same-parent downward move therefore lands one slot earlier in the
+    // post-removal list than the raw position suggests.
+    const oldIndex = newParent && this.parent === newParent ? newParent.children.indexOf(this) : -1;
+
     if (this.parent) {
       this.parent.children = this.parent.children.filter((child) => child !== this);
     }
 
-    this.parent = parent as MockRem | null;
+    this.parent = newParent;
 
     if (this.parent) {
-      const existingIndex = this.parent.children.indexOf(this);
-      if (existingIndex !== -1) {
-        this.parent.children.splice(existingIndex, 1);
+      let insertIndex = positionAmongstSiblings ?? this.parent.children.length;
+      if (oldIndex >= 0 && insertIndex > oldIndex) {
+        insertIndex -= 1;
       }
-      const insertIndex = positionAmongstSiblings ?? this.parent.children.length;
+      insertIndex = Math.max(0, Math.min(insertIndex, this.parent.children.length));
       this.parent.children.splice(insertIndex, 0, this);
     }
   }
@@ -344,6 +423,7 @@ export class MockRemNotePlugin {
   rootURL = 'https://example.test/plugin/';
   private rems = new Map<string, MockRem>();
   private remsByName = new Map<string, MockRem>();
+  private powerupRemsByCode = new Map<string, MockRem>();
   private nextId = 1;
   private eventListeners = new Map<
     string,
@@ -434,6 +514,12 @@ export class MockRemNotePlugin {
         return allCreated;
       }
     ),
+  };
+
+  powerup = {
+    getPowerupByCode: vi.fn(async (code: string): Promise<MockRem | null> => {
+      return this.powerupRemsByCode.get(code) ?? null;
+    }),
   };
 
   richText = {
@@ -636,9 +722,19 @@ export class MockRemNotePlugin {
     return rem;
   }
 
+  /** Register a built-in powerup Rem resolvable via plugin.powerup.getPowerupByCode(code) */
+  addTestPowerupRem(code: string, id: string, text = code): MockRem {
+    const rem = new MockRem(id, text);
+    rem.setIsPowerupMock(true);
+    this.rems.set(id, rem);
+    this.powerupRemsByCode.set(code, rem);
+    return rem;
+  }
+
   clearTestData(): void {
     this.rems.clear();
     this.remsByName.clear();
+    this.powerupRemsByCode.clear();
     this.settingsStore.clear();
     this.sessionStorageStore.clear();
     this.eventListeners.clear();
