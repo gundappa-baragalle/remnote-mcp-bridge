@@ -658,6 +658,12 @@ const MAX_DESCENDANT_DEPTH_CHECK = 100;
 /** Cap for descendant counting before a delete preview reports a truncated count. */
 const DELETE_DESCENDANT_COUNT_LIMIT = 5000;
 
+/** Maximum concurrent child reads for structured/list traversals. */
+const READ_CHILD_CONCURRENCY = 8;
+
+/** Soft cap for a query_cards page based on serialized characters. */
+const QUERY_CARDS_PAGE_MAX_SERIALIZED_CHARS = 28000;
+
 /** Built-in powerup codes exposed in status so agents can pass exact powerup Rem IDs to update_tags. */
 const EXPOSED_POWERUP_CODES = [
   BuiltInPowerupCodes.ExtraCardDetail,
@@ -877,6 +883,7 @@ export class RemAdapter {
       journalPrefix: DEFAULT_JOURNAL_PREFIX,
       journalTimestamp: true,
       wsUrl: 'ws://127.0.0.1:3002',
+      authToken: '',
       defaultParentId: '',
       ...settings,
     };
@@ -1927,8 +1934,54 @@ export class RemAdapter {
     return !children || children.length === 0;
   }
 
-  private async getRenderableChildren(rem: PluginRem, childLimit: number): Promise<PluginRem[]> {
+  private async mapWithConcurrency<T, R>(
+    items: T[],
+    limit: number,
+    fn: (item: T, index: number) => Promise<R>
+  ): Promise<R[]> {
+    if (items.length === 0) return [];
+    const results = new Array<R>(items.length);
+    let nextIndex = 0;
+    const worker = async (): Promise<void> => {
+      while (nextIndex < items.length) {
+        const current = nextIndex++;
+        results[current] = await fn(items[current], current);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(limit, items.length) }, () => worker()));
+    return results;
+  }
+
+  /**
+   * Read a Rem's direct children and validate the SDK snapshot: duplicate or
+   * missing IDs and (when exposed as a string) a child whose parent does not
+   * match this Rem indicate a mid-sync read. Callers get a retryable error
+   * instead of a silently inconsistent subtree.
+   */
+  private async getChildrenConsistent(rem: PluginRem): Promise<PluginRem[]> {
     const children = await rem.getChildrenRem();
+    const rows = Array.isArray(children) ? children : [];
+    const seen = new Set<string>();
+    for (const child of rows) {
+      const id = child?._id;
+      if (!id || seen.has(id)) {
+        throw new Error(
+          'Inconsistent child list from SDK (duplicate or missing Rem ID). Wait for sync and retry.'
+        );
+      }
+      seen.add(id);
+      const parentRef = (child as unknown as { parent?: unknown }).parent;
+      if (typeof parentRef === 'string' && parentRef !== rem._id) {
+        throw new Error(
+          'Inconsistent child list from SDK (child parent mismatch). Wait for sync and retry.'
+        );
+      }
+    }
+    return rows;
+  }
+
+  private async getRenderableChildren(rem: PluginRem, childLimit: number): Promise<PluginRem[]> {
+    const children = await this.getChildrenConsistent(rem);
     if (!children || children.length === 0) return [];
 
     const visibleChildren: PluginRem[] = [];
@@ -2066,6 +2119,27 @@ export class RemAdapter {
       return undefined;
     }
     return `search_by_tag:v1:${snapshot.id}:${offset}:${snapshot.bindingHash}`;
+  }
+
+  private sliceQueryCardsPage(
+    entries: QueryCardsResultItem[],
+    offset: number,
+    limit: number
+  ): { page: QueryCardsResultItem[]; nextOffset: number } {
+    const page: QueryCardsResultItem[] = [];
+    let chars = 0;
+    let index = offset;
+    while (index < entries.length && page.length < limit) {
+      const entry = entries[index];
+      const size = JSON.stringify(entry).length;
+      if (page.length > 0 && chars + size > QUERY_CARDS_PAGE_MAX_SERIALIZED_CHARS) {
+        break;
+      }
+      page.push(entry);
+      chars += size;
+      index += 1;
+    }
+    return { page, nextOffset: index };
   }
 
   private createQueryCardsCursor(snapshot: QueryCardsSnapshot, offset: number): string | undefined {
@@ -2730,47 +2804,48 @@ export class RemAdapter {
 
     const limitedChildren = await this.getRenderableChildren(rem, childLimit);
     if (limitedChildren.length === 0) return [];
-    const results: StructuredContentNode[] = [];
 
-    for (const child of limitedChildren) {
-      const [{ title, detail, inlineRefs }, remType, cardDirection, aliases, tags] =
-        await Promise.all([
-          this.getTitleAndDetail(child),
-          this.classifyRem(child),
-          view !== 'compact' && child.backText
-            ? child.getPracticeDirection().then((direction) => this.mapCardDirection(direction))
-            : Promise.resolve(undefined),
-          view !== 'compact' ? this.getAliases(child) : Promise.resolve([]),
-          view !== 'compact' ? this.getTags(child, tagNameCache) : Promise.resolve([]),
-        ]);
+    return await this.mapWithConcurrency(
+      limitedChildren,
+      READ_CHILD_CONCURRENCY,
+      async (child): Promise<StructuredContentNode> => {
+        const [{ title, detail, inlineRefs }, remType, cardDirection, aliases, tags] =
+          await Promise.all([
+            this.getTitleAndDetail(child),
+            this.classifyRem(child),
+            view !== 'compact' && child.backText
+              ? child.getPracticeDirection().then((direction) => this.mapCardDirection(direction))
+              : Promise.resolve(undefined),
+            view !== 'compact' ? this.getAliases(child) : Promise.resolve([]),
+            view !== 'compact' ? this.getTags(child, tagNameCache) : Promise.resolve([]),
+          ]);
 
-      const children = await this.renderContentStructured(
-        child,
-        depth - 1,
-        childLimit,
-        tagNameCache,
-        view
-      );
+        const children = await this.renderContentStructured(
+          child,
+          depth - 1,
+          childLimit,
+          tagNameCache,
+          view
+        );
 
-      const frontCardHint = view === 'full' ? this.getFrontCardHintForRem(child) : undefined;
-      const backCardHint = view === 'full' ? this.getBackCardHintForRem(child) : undefined;
+        const frontCardHint = view === 'full' ? this.getFrontCardHintForRem(child) : undefined;
+        const backCardHint = view === 'full' ? this.getBackCardHintForRem(child) : undefined;
 
-      results.push({
-        remId: child._id,
-        title,
-        headline: this.formatHeadline(title, detail, remType),
-        ...(view !== 'compact' && inlineRefs.length > 0 ? { inlineRefs } : {}),
-        remType,
-        ...(view !== 'compact' && aliases.length > 0 ? { aliases } : {}),
-        ...(view !== 'compact' && tags.length > 0 ? { tags } : {}),
-        ...(view !== 'compact' && cardDirection ? { cardDirection } : {}),
-        ...(frontCardHint !== undefined ? { frontCardHint } : {}),
-        ...(backCardHint !== undefined ? { backCardHint } : {}),
-        ...(children.length > 0 ? { children } : {}),
-      });
-    }
-
-    return results;
+        return {
+          remId: child._id,
+          title,
+          headline: this.formatHeadline(title, detail, remType),
+          ...(view !== 'compact' && inlineRefs.length > 0 ? { inlineRefs } : {}),
+          remType,
+          ...(view !== 'compact' && aliases.length > 0 ? { aliases } : {}),
+          ...(view !== 'compact' && tags.length > 0 ? { tags } : {}),
+          ...(view !== 'compact' && cardDirection ? { cardDirection } : {}),
+          ...(frontCardHint !== undefined ? { frontCardHint } : {}),
+          ...(backCardHint !== undefined ? { backCardHint } : {}),
+          ...(children.length > 0 ? { children } : {}),
+        };
+      }
+    );
   }
 
   /**
@@ -4097,7 +4172,7 @@ export class RemAdapter {
     const offset = this.parseListChildrenCursor(parentRemId, params.cursor);
     const view = this.parseResultView(params.view ?? 'compact');
     const ancestorDepth = this.getAncestorDepth(params.ancestorDepth);
-    const children = await parent.getChildrenRem();
+    const children = await this.getChildrenConsistent(parent);
     const pageChildren = children.slice(offset, offset + limit);
     const tagNameCache: TagNameCache = new Map();
     const options: SearchContentOptions = {
@@ -4108,13 +4183,21 @@ export class RemAdapter {
       ancestorDepth,
       view,
     };
-    const results: SearchResultItem[] = [];
-
-    for (let i = 0; i < pageChildren.length; i++) {
-      results.push(
-        await this.buildSearchResultItem(pageChildren[i], offset + i, options, tagNameCache)
-      );
-    }
+    const results: SearchResultItem[] = await this.mapWithConcurrency(
+      pageChildren,
+      READ_CHILD_CONCURRENCY,
+      async (child, index) => {
+        const built = await this.buildSearchResultItem(
+          child,
+          offset + index,
+          options,
+          tagNameCache
+        );
+        const item: SearchResultItem = { ...built };
+        delete (item as { _sourceIndex?: number })._sourceIndex;
+        return item;
+      }
+    );
 
     const nextOffset = offset + limit;
     const nextCursor = this.createListChildrenCursor(parentRemId, nextOffset, children.length);
@@ -5614,13 +5697,12 @@ export class RemAdapter {
     }
     if (scope === 'self') return [root];
     if (scope === 'children') {
-      const children = await root.getChildrenRem();
-      return Array.isArray(children) ? children : [];
+      return await this.getChildrenConsistent(root);
     }
     const result: PluginRem[] = [];
     const visit = async (rem: PluginRem): Promise<void> => {
       result.push(rem);
-      const children = await rem.getChildrenRem();
+      const children = await this.getChildrenConsistent(rem);
       for (const child of children) {
         await visit(child);
       }
@@ -5660,8 +5742,7 @@ export class RemAdapter {
         throw new Error('Query cards cursor expired or not found; rerun query_cards');
       }
       snapshot.lastAccessedAt = Date.now();
-      const page = snapshot.entries.slice(parsed.offset, parsed.offset + limit);
-      const nextOffset = parsed.offset + limit;
+      const { page, nextOffset } = this.sliceQueryCardsPage(snapshot.entries, parsed.offset, limit);
       const nextCursor =
         nextOffset < snapshot.entries.length
           ? this.createQueryCardsCursor(snapshot, nextOffset)
@@ -5834,9 +5915,9 @@ export class RemAdapter {
     }
 
     const now = Date.now();
-    const page = results.slice(0, limit);
+    const { page, nextOffset } = this.sliceQueryCardsPage(results, 0, limit);
     let nextCursor: string | undefined;
-    if (results.length > limit) {
+    if (nextOffset < results.length) {
       const snapshot: QueryCardsSnapshot = {
         id: this.createSearchSnapshotId(),
         entries: results,
@@ -5847,7 +5928,7 @@ export class RemAdapter {
       this.pruneExpiredSearchSnapshots();
       this.queryCardsSnapshots.set(snapshot.id, snapshot);
       this.enforceSearchSnapshotLimit();
-      nextCursor = this.createQueryCardsCursor(snapshot, limit);
+      nextCursor = this.createQueryCardsCursor(snapshot, nextOffset);
     }
     return {
       results: page,

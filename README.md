@@ -218,6 +218,7 @@ Access plugin settings in RemNote via **Settings > Plugins > Automation Bridge (
 | Journal entry prefix     | Optional prefix for journal entries                                        | ``                    |
 | Add timestamp to journal | Include time in journal entries                                            | `true`                |
 | WebSocket server URL     | Automation bridge server connection URL                                    | `ws://127.0.0.1:3002` |
+| WebSocket auth token     | Optional shared secret sent in the bridge hello; must match server `--ws-token` / `REMNOTE_WS_TOKEN` | `` |
 | Default parent Rem ID    | Parent for new notes (empty = root)                                        | ``                    |
 
 ## Bridge Action Surface

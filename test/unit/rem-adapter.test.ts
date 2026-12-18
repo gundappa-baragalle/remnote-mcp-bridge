@@ -4480,6 +4480,98 @@ describe('RemAdapter', () => {
     });
   });
 
+  describe('read hardening', () => {
+    it('should reject inconsistent child snapshots with a retryable message', async () => {
+      const parent = plugin.addTestRem('consistent_parent', 'Parent');
+      const child = plugin.addTestRem('consistent_child', 'Child');
+      await child.setParent(parent);
+
+      (child as unknown as { parent: unknown }).parent = 'some_other_parent';
+      await expect(adapter.listChildren({ parentRemId: 'consistent_parent' })).rejects.toThrow(
+        'Inconsistent child list from SDK (child parent mismatch)'
+      );
+
+      (child as unknown as { parent: unknown }).parent = parent;
+      (parent as unknown as { getChildrenRem: () => Promise<MockRem[]> }).getChildrenRem =
+        async () => [child, child];
+      await expect(adapter.listChildren({ parentRemId: 'consistent_parent' })).rejects.toThrow(
+        'Inconsistent child list from SDK (duplicate or missing Rem ID)'
+      );
+    });
+
+    it('should byte-cap query_cards pages while preserving cursor paging', async () => {
+      const root = plugin.addTestRem('byte_cap_root', 'Root');
+      const bigHistory = Array.from({ length: 800 }, (_, index) => ({
+        date: index,
+        score: 1,
+        responseTime: 200,
+        scheduled: index,
+        isCram: false,
+      }));
+      for (const suffix of ['a', 'b']) {
+        const rem = plugin.addTestRem(`byte_cap_${suffix}`, `Big ${suffix}`);
+        rem.setCardsMock([
+          {
+            _id: `card_byte_cap_${suffix}`,
+            remId: `byte_cap_${suffix}`,
+            type: 'forward',
+            repetitionHistory: bigHistory,
+          },
+        ]);
+        await rem.setParent(root);
+      }
+
+      const seen: string[] = [];
+      let cursor: string | undefined;
+      let pages = 0;
+      do {
+        const page = await adapter.queryCards(
+          cursor
+            ? { cursor, limit: 50 }
+            : { rootRemId: 'byte_cap_root', fields: ['remId', 'history'], limit: 50 }
+        );
+        pages += 1;
+        expect(page.totalResults).toBe(3);
+        expect(page.results.length).toBeLessThanOrEqual(1);
+        seen.push(...page.results.map((item) => item.remId));
+        cursor = page.nextCursor;
+      } while (cursor);
+
+      expect(pages).toBe(3);
+      expect(seen).toEqual(['byte_cap_root', 'byte_cap_a', 'byte_cap_b']);
+    });
+
+    it('should not expose internal _sourceIndex fields in list_children rows', async () => {
+      const parent = plugin.addTestRem('list_index_parent', 'Parent');
+      const child = plugin.addTestRem('list_index_child', 'Child');
+      await child.setParent(parent);
+
+      const result = await adapter.listChildren({ parentRemId: 'list_index_parent' });
+
+      expect(result.children[0]).not.toHaveProperty('_sourceIndex');
+      expect(result.children[0]?.title).toBe('Child');
+    });
+
+    it('should keep structured read order under bounded-concurrency child reads', async () => {
+      const root = plugin.addTestRem('concurrency_root', 'Root');
+      const expected: string[] = [];
+      for (let index = 0; index < 12; index++) {
+        const child = plugin.addTestRem(`concurrency_child_${index}`, `Child ${index}`);
+        await child.setParent(root);
+        expected.push(child._id);
+      }
+
+      const result = await adapter.readNote({
+        remId: 'concurrency_root',
+        contentMode: 'structured',
+        depth: 1,
+        childLimit: 50,
+      });
+
+      expect((result.contentStructured ?? []).map((node) => node.remId)).toEqual(expected);
+    });
+  });
+
   describe('Rich text extraction', () => {
     it('should resolve Rem references via SDK lookup', async () => {
       plugin.addTestRem('ref_target', 'Referenced Note');

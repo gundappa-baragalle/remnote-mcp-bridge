@@ -11,6 +11,7 @@ import {
   SETTING_JOURNAL_PREFIX,
   SETTING_JOURNAL_TIMESTAMP,
   SETTING_WS_URL,
+  SETTING_AUTH_TOKEN,
   SETTING_DEFAULT_PARENT,
   DEFAULT_ACCEPT_WRITE_OPERATIONS,
   DEFAULT_ACCEPT_REPLACE_OPERATION,
@@ -36,6 +37,7 @@ describe('Settings', () => {
         SETTING_JOURNAL_PREFIX,
         SETTING_JOURNAL_TIMESTAMP,
         SETTING_WS_URL,
+        SETTING_AUTH_TOKEN,
         SETTING_DEFAULT_PARENT,
       ];
 
@@ -52,6 +54,7 @@ describe('Settings', () => {
       expect(SETTING_JOURNAL_PREFIX).toBe('automation-bridge-journal-prefix');
       expect(SETTING_JOURNAL_TIMESTAMP).toBe('automation-bridge-journal-timestamp');
       expect(SETTING_WS_URL).toBe('automation-bridge-ws-url');
+      expect(SETTING_AUTH_TOKEN).toBe('automation-bridge-auth-token');
       expect(SETTING_DEFAULT_PARENT).toBe('automation-bridge-default-parent');
     });
   });
@@ -86,6 +89,7 @@ describe('Settings', () => {
         journalPrefix: '',
         journalTimestamp: true,
         wsUrl: 'ws://127.0.0.1:3002',
+        authToken: 'test-token',
         defaultParentId: '',
       };
 
@@ -97,6 +101,7 @@ describe('Settings', () => {
       expect(settings.journalPrefix).toBe('');
       expect(settings.journalTimestamp).toBe(true);
       expect(settings.wsUrl).toBe('ws://127.0.0.1:3002');
+      expect(settings.authToken).toBe('test-token');
       expect(settings.defaultParentId).toBe('');
     });
 
@@ -110,6 +115,7 @@ describe('Settings', () => {
         journalPrefix: '',
         journalTimestamp: false,
         wsUrl: '',
+        authToken: '',
         defaultParentId: '',
       };
 
@@ -121,6 +127,7 @@ describe('Settings', () => {
       expect(settings).toHaveProperty('journalPrefix');
       expect(settings).toHaveProperty('journalTimestamp');
       expect(settings).toHaveProperty('wsUrl');
+      expect(settings).toHaveProperty('authToken');
       expect(settings).toHaveProperty('defaultParentId');
     });
 
@@ -134,6 +141,7 @@ describe('Settings', () => {
         journalPrefix: '[AI]',
         journalTimestamp: false,
         wsUrl: 'ws://custom.host:9999',
+        authToken: 'custom-token',
         defaultParentId: 'custom_parent_id',
       };
 
@@ -157,6 +165,7 @@ describe('Settings', () => {
         journalPrefix: '',
         journalTimestamp: true,
         wsUrl: 'ws://127.0.0.1:3002',
+        authToken: '',
         defaultParentId: '',
       });
     });
@@ -171,6 +180,7 @@ describe('Settings', () => {
       plugin.setTestSetting(SETTING_JOURNAL_PREFIX, '[AI]');
       plugin.setTestSetting(SETTING_JOURNAL_TIMESTAMP, false);
       plugin.setTestSetting(SETTING_WS_URL, 'ws://127.0.0.1:4555');
+      plugin.setTestSetting(SETTING_AUTH_TOKEN, 'robot-token');
       plugin.setTestSetting(SETTING_DEFAULT_PARENT, 'parent-123');
 
       const settings = await readAutomationBridgeSettings(plugin as unknown as never);
@@ -184,6 +194,7 @@ describe('Settings', () => {
         journalPrefix: '[AI]',
         journalTimestamp: false,
         wsUrl: 'ws://127.0.0.1:4555',
+        authToken: 'robot-token',
         defaultParentId: 'parent-123',
       });
     });
