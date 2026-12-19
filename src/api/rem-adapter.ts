@@ -1333,10 +1333,31 @@ export class RemAdapter {
       typeof record.isCardItem === 'function' ? rem.isCardItem() : Promise.resolve(false),
     ]);
 
-    const template =
-      hasTemplate && typeof record.getPowerupPropertyAsRem === 'function'
-        ? await rem.getPowerupPropertyAsRem(BuiltInPowerupCodes.AppliedTemplates, 'Templates')
-        : undefined;
+    let templateRemId: string | undefined;
+    if (hasTemplate) {
+      if (typeof record.getPowerupPropertyAsRichText === 'function') {
+        const templateRichText = await rem.getPowerupPropertyAsRichText(
+          BuiltInPowerupCodes.AppliedTemplates,
+          'Templates'
+        );
+        const refElement = Array.isArray(templateRichText)
+          ? templateRichText.find(
+              (el): el is { i: 'q'; _id: string } =>
+                Boolean(el) &&
+                typeof el === 'object' &&
+                (el as Record<string, unknown>).i === 'q' &&
+                typeof (el as Record<string, unknown>)._id === 'string'
+            )
+          : undefined;
+        templateRemId = refElement?._id;
+      } else if (typeof record.getPowerupPropertyAsRem === 'function') {
+        const template = await rem.getPowerupPropertyAsRem(
+          BuiltInPowerupCodes.AppliedTemplates,
+          'Templates'
+        );
+        templateRemId = template?._id;
+      }
+    }
 
     return {
       isExtraCardDetail,
@@ -1348,7 +1369,7 @@ export class RemAdapter {
         : {}),
       isQuote,
       isListItem,
-      ...(template ? { templateRemId: template._id } : {}),
+      ...(templateRemId ? { templateRemId } : {}),
       multipleChoice,
       isCardItem,
     };
@@ -2435,7 +2456,9 @@ export class RemAdapter {
       const rem = await this.plugin.rem.findOne(pageRemIds[i]);
       if (!rem) continue;
 
-      const item = await this.buildSearchResultItem(rem, offset + i, options, tagNameCache);
+      const built = await this.buildSearchResultItem(rem, offset + i, options, tagNameCache);
+      const item: SearchResultItem = { ...built };
+      delete (item as { _sourceIndex?: number })._sourceIndex;
       results.push(item);
     }
 
@@ -2544,7 +2567,9 @@ export class RemAdapter {
       const rem = await this.plugin.rem.findOne(entry.remId);
       if (!rem) continue;
 
-      const item = await this.buildSearchResultItem(rem, offset + i, options, tagNameCache);
+      const built = await this.buildSearchResultItem(rem, offset + i, options, tagNameCache);
+      const item: SearchResultItem = { ...built };
+      delete (item as { _sourceIndex?: number })._sourceIndex;
 
       if (snapshot.resultMode === 'context') {
         const matchedRems: MatchedRemMetadata[] = [];
@@ -3205,7 +3230,7 @@ export class RemAdapter {
             token.language === undefined
               ? 'text'
               : this.requireString(token.language, `${fieldName}[${index}].language`);
-          result.push({ i: 'm', text: value, language } as RichTextInterface[number]);
+          result.push({ i: 'm', text: value, code: true, language } as RichTextInterface[number]);
           break;
         }
         default:
@@ -3960,8 +3985,8 @@ export class RemAdapter {
     const shouldCreateJournalRoot =
       prefixToCreate !== '' && normalizedContent.split('\n').length > 2;
     if (prefixToCreate !== '' && !shouldCreateJournalRoot) {
-      // If content is only one line, add prefix to the content and add to daily doc directly
-      normalizedContent = prefixToCreate + content;
+      // If content is only one or two lines, add prefix to the normalized content directly
+      normalizedContent = prefixToCreate + normalizedContent;
     }
 
     const preparedContent = await this.prepareMarkdownIdReferenceTokens(normalizedContent);
@@ -4950,7 +4975,9 @@ export class RemAdapter {
         })
       );
     }
-    this.builtInPowerupCodeByRemId = byRemId;
+    if (byRemId.size > 0) {
+      this.builtInPowerupCodeByRemId = byRemId;
+    }
     return byRemId;
   }
 
@@ -4974,7 +5001,7 @@ export class RemAdapter {
     if (!code) {
       throw new Error(
         `Tag Rem ${tagRemId} is a custom powerup; its powerup code cannot be resolved by the bridge. ` +
-          'Use remnote_set_rem_features for built-in powerups (Extra Card Detail, Todo, Code).'
+          'Use remnote_set_rem_features for built-in powerups (Extra Card Detail, Todo, Code, Multiple Choice).'
       );
     }
     return code;
@@ -5335,10 +5362,11 @@ export class RemAdapter {
 
     const tag = await this.plugin.rem.createRem();
     if (!tag) throw new Error('Failed to create table tag');
+    let table: PluginRem | undefined;
     try {
       await tag.setText(await this.parseMarkdownWithIdReferenceTokens(title));
       if (parent) await tag.setParent(parent);
-      const table = await this.plugin.rem.createTable(tag);
+      table = await this.plugin.rem.createTable(tag);
       if (!table) throw new Error('Failed to create table');
       if (parent) await table.setParent(parent);
       const columns: CreateTableResult['columns'] = [];
@@ -5377,6 +5405,9 @@ export class RemAdapter {
       // plugin.rem.createTable(tag) is the visual table view.
       return { tableRemId: tag._id, tablePortalRemId: table._id, title, columns };
     } catch (error) {
+      if (table) {
+        await table.remove().catch(() => undefined);
+      }
       await tag.remove();
       throw error;
     }
@@ -6312,7 +6343,7 @@ export class RemAdapter {
             return {
               propertyId: prop._id,
               name: await this.extractText(prop.text),
-              type: propType ? String(propType) : 'unknown',
+              type: this.normalizePropertyTypeLabel(propType),
             };
           })
       );
@@ -6323,7 +6354,7 @@ export class RemAdapter {
           return {
             propertyId: prop._id,
             name: await this.extractText(prop.text),
-            type: propType ? String(propType) : 'unknown',
+            type: this.normalizePropertyTypeLabel(propType),
           };
         })
       );
@@ -6398,7 +6429,9 @@ export class RemAdapter {
         })
       );
     }
-    this.exposedPowerupRemIdsByCode = result;
+    if (Object.keys(result).length > 0) {
+      this.exposedPowerupRemIdsByCode = result;
+    }
     return result;
   }
 

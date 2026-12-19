@@ -615,6 +615,17 @@ describe('RemAdapter', () => {
       expect(childRem!.getTags()).toEqual([]);
       expect(plugin.rem.findByName).not.toHaveBeenCalled();
     });
+
+    it('should strip blank lines when timestamp is prepended to a short journal entry', async () => {
+      const result = await adapter.appendJournal({
+        content: 'Line 1\n\nLine 2',
+        timestamp: true,
+      });
+
+      const passedMarkdown = plugin.rem.createTreeWithMarkdown.mock.calls.at(-1)?.[0] as string;
+      expect(passedMarkdown).not.toContain('\n  \n');
+      expect(result.remIds.length).toBeGreaterThanOrEqual(2);
+    });
   });
 
   describe('search', () => {
@@ -3602,6 +3613,33 @@ describe('RemAdapter', () => {
       expect(await testRem.hasPowerup('at')).toBe(false);
     });
 
+    it('should read AppliedTemplates via getPowerupPropertyAsRichText when getPowerupPropertyAsRem rejects built-in powerups', async () => {
+      plugin.addTestRem('template_rt_target', 'My Template');
+      const testRem = plugin.addTestRem('features_template_rt_test', 'Templated rem');
+      (testRem as unknown as Record<string, unknown>).getPowerupPropertyAsRem = async () => {
+        throw new Error(
+          'getPowerupPropertyAsRem no longer supports built-in powerups: built-in powerup properties are not represented as Rem anymore. Use getPowerupProperty or getPowerupPropertyAsRichText instead.'
+        );
+      };
+      (testRem as unknown as Record<string, unknown>).getPowerupPropertyAsRichText = async (
+        code: string,
+        slot: string
+      ) => (code === 'at' && slot === 'Templates' ? [{ i: 'q', _id: 'template_rt_target' }] : []);
+
+      const applied = await adapter.setRemFeatures({
+        remId: 'features_template_rt_test',
+        templateRemId: 'template_rt_target',
+      });
+      expect(applied.templateRemId).toBe('template_rt_target');
+
+      const read = await adapter.readNote({
+        remId: 'features_template_rt_test',
+        view: 'full',
+        contentMode: 'none',
+      });
+      expect(read.features?.templateRemId).toBe('template_rt_target');
+    });
+
     it('should require at least one feature field and reject unknown Rems', async () => {
       plugin.addTestRem('features_validation_test', 'Feature rem');
 
@@ -3986,6 +4024,25 @@ describe('RemAdapter', () => {
         mc: 'powerup_multiple_choice_rem_id',
       });
     });
+
+    it('should retry powerupRemIds lookup after an empty transient failure', async () => {
+      const original = plugin.powerup.getPowerupByCode;
+      let calls = 0;
+      plugin.powerup.getPowerupByCode = vi.fn(async (code: string) => {
+        calls += 1;
+        if (calls <= 5) {
+          throw new Error('KB still syncing');
+        }
+        return original.call(plugin.powerup, code);
+      });
+      plugin.addTestPowerupRem('x', 'retry_powerup_x', 'Extra Card Detail');
+
+      const first = await adapter.getStatus();
+      expect(first.powerupRemIds).toEqual({});
+
+      const second = await adapter.getStatus();
+      expect(second.powerupRemIds).toEqual({ x: 'retry_powerup_x' });
+    });
   });
 
   describe('Text conversion', () => {
@@ -4123,6 +4180,38 @@ describe('RemAdapter', () => {
         expect(typed.columns[1].typeNote).toBeUndefined();
       } finally {
         plugin.rem.createRem.mockImplementation(originalCreateRem);
+      }
+    });
+
+    it('should remove the portal view Rem if column creation fails in createTable', async () => {
+      let createdCount = 0;
+      const originalCreateRem = plugin.rem.createRem.getMockImplementation()!;
+      const originalCreateTable = plugin.rem.createTable.getMockImplementation()!;
+      let tagRemoveSpy: ReturnType<typeof vi.spyOn> | undefined;
+      let portalRemoveSpy: ReturnType<typeof vi.spyOn> | undefined;
+      plugin.rem.createRem.mockImplementation(async () => {
+        createdCount += 1;
+        if (createdCount === 2) {
+          throw new Error('Column creation failed');
+        }
+        const rem = await originalCreateRem();
+        tagRemoveSpy = vi.spyOn(rem, 'remove');
+        return rem;
+      });
+      plugin.rem.createTable.mockImplementation(async (tagRem) => {
+        const portal = await originalCreateTable(tagRem);
+        if (portal) portalRemoveSpy = vi.spyOn(portal, 'remove');
+        return portal;
+      });
+      try {
+        await expect(
+          adapter.createTable({ title: 'FailTable', columns: [{ name: 'Col' }] })
+        ).rejects.toThrow('Column creation failed');
+        expect(tagRemoveSpy).toHaveBeenCalledTimes(1);
+        expect(portalRemoveSpy).toHaveBeenCalledTimes(1);
+      } finally {
+        plugin.rem.createRem.mockImplementation(originalCreateRem);
+        plugin.rem.createTable.mockImplementation(originalCreateTable);
       }
     });
 
@@ -4289,9 +4378,15 @@ describe('RemAdapter', () => {
         expect.objectContaining({ i: 'q', _id: 'token_target_rem' }),
         expect.objectContaining({ i: 'i', url: 'https://example.com/image.png', width: 320 }),
         expect.objectContaining({ text: 'Docs', qId: 'https://example.com/docs' }),
-        expect.objectContaining({ text: 'print(1)', language: 'python' }),
+        expect.objectContaining({ text: 'print(1)', code: true, language: 'python' }),
       ]);
       expect(rem.backText).toEqual(['Answer']);
+      const read = await adapter.readNote({
+        remId: 'token_rem',
+        view: 'full',
+        contentMode: 'none',
+      });
+      expect(read.title).toContain('`print(1)`');
     });
 
     it('should reject combining title and richText, invalid tokens, and non-http URLs', async () => {
@@ -4824,6 +4919,19 @@ describe('RemAdapter', () => {
 
       expect(result.children[0]).not.toHaveProperty('_sourceIndex');
       expect(result.children[0]?.title).toBe('Child');
+    });
+
+    it('should not expose internal _sourceIndex fields in search or search_by_tag results', async () => {
+      const tag = plugin.addTestRem('no_src_idx_tag', 'Tag');
+      const note = plugin.addTestRem('no_src_idx_note', 'UniqueSourceIndexNote');
+      await note.addTag(tag._id);
+      tag.setTaggedRemsMock([note]);
+
+      const searchResult = await adapter.search({ query: 'UniqueSourceIndexNote' });
+      expect(searchResult.results[0]).not.toHaveProperty('_sourceIndex');
+
+      const tagResult = await adapter.searchByTag({ tagRemId: tag._id, resultMode: 'tagged' });
+      expect(tagResult.results[0]).not.toHaveProperty('_sourceIndex');
     });
 
     it('should keep structured read order under bounded-concurrency child reads', async () => {
@@ -5707,6 +5815,26 @@ describe('RemAdapter', () => {
       // Should return empty columns and empty values
       expect(result.columns).toHaveLength(0);
       expect(result.rows[0].values).toEqual({});
+    });
+
+    it('should normalize implicit text property type (0) and undefined to text in readTable', async () => {
+      const tableRem = plugin.addTestRem('table-implicit-text', 'Implicit Text Table');
+      const propZero = new MockRem('imp-prop-zero', 'Label');
+      propZero.setIsPropertyMock(true);
+      propZero.setPropertyTypeMock(0 as unknown as string);
+      await propZero.setParent(tableRem);
+
+      const propUndef = new MockRem('imp-prop-undef', 'Notes');
+      propUndef.setIsPropertyMock(true);
+      propUndef.setPropertyTypeMock(undefined as unknown as string);
+      await propUndef.setParent(tableRem);
+
+      tableRem.setTaggedRemsMock([]);
+      const result = await adapter.readTable({ tableRemId: 'table-implicit-text' });
+      expect(result.columns).toEqual([
+        { propertyId: 'imp-prop-zero', name: 'Label', type: 'text' },
+        { propertyId: 'imp-prop-undef', name: 'Notes', type: 'text' },
+      ]);
     });
   });
 });
