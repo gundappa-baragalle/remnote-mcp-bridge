@@ -35,10 +35,13 @@ discontinued; maintained CLI code lives in `remnote-mcp-server/src/remnote-cli/`
 - `move_note`
 - `delete_note` (guarded by the separate `acceptDeleteOperation` setting, default off; dry-run by default with
   `expectedTitle`/`expectedDescendantCount` confirmation; permanent, no trash)
-- `update_note` (title/aliases/highlight, typed `richText`/`richTextBack` tokens, `mergeFromRemId`)
+- `update_note` (title/aliases/highlight, typed `richText`/`richTextBack` tokens, `mergeFromRemId`, direct
+  `frontCardHint`/`backCardHint` set/clear with current hint readback)
 - `set_document_status`
 - `set_rem_features` (Extra Card Detail/Todo/Code powerups, quote/list-item flags, applied template)
-- `create_table`, `create_table_row` (Advanced Table + tagged rows with validated property values)
+- `create_table`, `create_table_row` (Advanced Table + tagged rows with validated property values; column types are
+  normalized and applied when the SDK exposes a property-type setter, otherwise `typeApplied=false` + `typeNote`)
+- `get_property_values` (read-only batch tag property lookup for a property Rem ID; used by plan reorder sorting)
 - `manage_portal` (create/add/remove/read without reparenting; read works without writes)
 - `create_link_rem` (http(s) external link Rem with optional Title powerup text)
 - `query_cards` (read-only flashcard inspection: cards, history, study states, marks, cursor paging)

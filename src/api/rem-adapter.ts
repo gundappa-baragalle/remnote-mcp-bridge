@@ -130,6 +130,8 @@ export interface UpdateNoteParams {
   mergeFromRemId?: string;
   richText?: RichTextToken[];
   richTextBack?: RichTextToken[];
+  frontCardHint?: string | null;
+  backCardHint?: string | null;
 }
 
 export interface RawRichTextTextElement {
@@ -343,6 +345,18 @@ export interface SetPropertyResult {
   valueKind: SetPropertyValue['kind'];
 }
 
+export interface GetPropertyValuesParams {
+  remIds: string[];
+  propertyRemId: string;
+}
+
+export interface GetPropertyValuesResult {
+  propertyRemId: string;
+  propertyTitle: string;
+  propertyType: string;
+  values: Array<{ remId: string; value: string }>;
+}
+
 export interface ListChildrenParams {
   parentRemId: string;
   limit?: number;
@@ -419,6 +433,7 @@ export interface CreateTableResult {
     requestedType: string;
     actualType: string;
     typeApplied: boolean;
+    typeNote?: string;
   }>;
 }
 
@@ -1405,6 +1420,34 @@ export class RemAdapter {
         ? [hintElement, ...withoutExistingHint]
         : [...withoutExistingHint, hintElement]
     ) as RichTextInterface;
+  }
+
+  private parseOptionalCardHint(
+    value: unknown,
+    fieldName: 'frontCardHint' | 'backCardHint'
+  ): string | null | undefined {
+    if (value === undefined) return undefined;
+    if (value === null) return null;
+    if (typeof value !== 'string') {
+      throw new Error(`${fieldName} must be a string or null`);
+    }
+    // Empty/whitespace-only hints clear the existing hint, matching null.
+    return value.trim().length === 0 ? null : value;
+  }
+
+  private applyCardHintEdit(
+    richText: RichTextInterface,
+    field: 'card-hint-front' | 'card-hint-back',
+    hint: string | null
+  ): RichTextInterface {
+    if (hint !== null) {
+      return this.setCardHint(richText, field, hint);
+    }
+    return richText.filter((element) => {
+      const record =
+        element && typeof element === 'object' ? (element as Record<string, unknown>) : undefined;
+      return !(record && record[field] === true);
+    }) as RichTextInterface;
   }
 
   private async getTitleAndDetail(rem: PluginRem): Promise<TitleDetailRenderResult> {
@@ -4417,7 +4460,12 @@ export class RemAdapter {
   /**
    * Update an existing note
    */
-  async updateNote(params: UpdateNoteParams): Promise<{ titles: string[]; remIds: string[] }> {
+  async updateNote(params: UpdateNoteParams): Promise<{
+    titles: string[];
+    remIds: string[];
+    frontCardHint?: string | null;
+    backCardHint?: string | null;
+  }> {
     if (!this.settings.acceptWriteOperations) {
       throw new Error('Write operations are disabled in Automation Bridge settings');
     }
@@ -4434,6 +4482,8 @@ export class RemAdapter {
       params.mergeFromRemId === undefined || params.mergeFromRemId === null
         ? undefined
         : this.requireString(params.mergeFromRemId, 'mergeFromRemId');
+    const frontCardHint = this.parseOptionalCardHint(params.frontCardHint, 'frontCardHint');
+    const backCardHint = this.parseOptionalCardHint(params.backCardHint, 'backCardHint');
 
     if (title !== undefined && params.richText !== undefined) {
       throw new Error('richText and title cannot be used together');
@@ -4445,10 +4495,12 @@ export class RemAdapter {
       params.highlight === undefined &&
       mergeFromRemId === undefined &&
       params.richText === undefined &&
-      params.richTextBack === undefined
+      params.richTextBack === undefined &&
+      frontCardHint === undefined &&
+      backCardHint === undefined
     ) {
       throw new Error(
-        'update_note requires title, addAliases, removeAliases, or highlight (or mergeFromRemId, richText, richTextBack)'
+        'update_note requires title, addAliases, removeAliases, or highlight (or mergeFromRemId, richText, richTextBack, frontCardHint, backCardHint)'
       );
     }
 
@@ -4474,23 +4526,69 @@ export class RemAdapter {
         ? (await this.getTitleAndDetail(rem)).title
         : await this.extractText(frontRichText);
 
-    await this.runInTransaction(async () => {
-      if (frontRichText !== undefined) {
-        await rem.setText(frontRichText);
+    let nextText: RichTextInterface | undefined = frontRichText;
+    let nextBackText: RichTextInterface | undefined = tokenRichTextBack;
+    let clearBackText = false;
+
+    // Direct card-hint edits: backCardHint lives on the front text
+    // (`card-hint-front`); frontCardHint lives as `card-hint-back` on backText
+    // for classic cards, inside the answer part for inline ">>" cards, or on
+    // the text itself as the creation-time `/hint` fallback.
+    if (backCardHint !== undefined) {
+      nextText = this.applyCardHintEdit(
+        nextText ?? rem.text ?? [],
+        'card-hint-front',
+        backCardHint
+      );
+    }
+    if (frontCardHint !== undefined) {
+      const effectiveBack = nextBackText ?? rem.backText;
+      if (effectiveBack && effectiveBack.length > 0) {
+        const editedBack = this.applyCardHintEdit(effectiveBack, 'card-hint-back', frontCardHint);
+        if (editedBack.length > 0) {
+          nextBackText = editedBack;
+          clearBackText = false;
+        } else {
+          nextBackText = undefined;
+          clearBackText = true;
+        }
+      } else {
+        const effectiveText = nextText ?? rem.text ?? [];
+        const delimiterIndex = this.getCardDelimiterIndex(effectiveText);
+        if (delimiterIndex >= 0) {
+          const frontPart = effectiveText.slice(0, delimiterIndex + 1) as RichTextInterface;
+          const answerPart = effectiveText.slice(delimiterIndex + 1) as RichTextInterface;
+          nextText = [
+            ...frontPart,
+            ...this.applyCardHintEdit(answerPart, 'card-hint-back', frontCardHint),
+          ] as RichTextInterface;
+        } else {
+          nextText = this.applyCardHintEdit(effectiveText, 'card-hint-back', frontCardHint);
+        }
       }
-      if (tokenRichTextBack !== undefined) {
-        await rem.setBackText(tokenRichTextBack);
+    }
+    if (params.highlight !== undefined) {
+      const frontForHighlight = nextText ?? rem.text;
+      if (frontForHighlight) {
+        nextText = this.withHighlight(frontForHighlight, params.highlight);
+      }
+      const backForHighlight = nextBackText ?? (clearBackText ? undefined : rem.backText);
+      if (backForHighlight) {
+        nextBackText = this.withHighlight(backForHighlight, params.highlight);
+        clearBackText = false;
+      }
+    }
+
+    await this.runInTransaction(async () => {
+      if (nextText !== undefined) {
+        await rem.setText(nextText);
+      }
+      if (clearBackText) {
+        await rem.setBackText(undefined);
+      } else if (nextBackText !== undefined) {
+        await rem.setBackText(nextBackText);
       }
       await this.updateAliasesOnRem(rem, addAliases, removeAliases, primaryTitle);
-      if (params.highlight !== undefined) {
-        const frontForHighlight = frontRichText ?? rem.text;
-        if (frontForHighlight) {
-          await rem.setText(this.withHighlight(frontForHighlight, params.highlight));
-        }
-        if (rem.backText) {
-          await rem.setBackText(this.withHighlight(rem.backText, params.highlight));
-        }
-      }
     });
 
     if (mergeFromRemId !== undefined) {
@@ -4531,6 +4629,16 @@ export class RemAdapter {
           `Failed to remove alias(es): ${stillPresent.join(', ')} (alias still linked in RemNote after removal)`
         );
       }
+    }
+
+    if (frontCardHint !== undefined || backCardHint !== undefined) {
+      const refreshed = (await this.plugin.rem.findOne(remId)) ?? rem;
+      return {
+        titles: [primaryTitle],
+        remIds: [remId],
+        frontCardHint: this.getFrontCardHintForRem(refreshed) ?? null,
+        backCardHint: this.getBackCardHintForRem(refreshed) ?? null,
+      };
     }
 
     return { titles: [primaryTitle], remIds: [remId] };
@@ -5061,11 +5169,74 @@ export class RemAdapter {
     };
   }
 
+  private normalizePropertyTypeLabel(value: unknown): string {
+    if (value === undefined || value === null) return 'text';
+    const label = String(value).trim().toLowerCase();
+    if (!label || label === '0' || label === 'implicit_text') return 'text';
+    return label;
+  }
+
+  private normalizeRequestedColumnType(raw: unknown): string {
+    if (raw === undefined || raw === null) return 'text';
+    if (typeof raw !== 'string' || !raw.trim()) {
+      throw new Error('column type must be a non-empty string');
+    }
+    const normalized = raw
+      .trim()
+      .toLowerCase()
+      .replace(/[\s-]+/g, '_');
+    const aliases: Record<string, string> = {
+      text: 'text',
+      implicit_text: 'text',
+      number: 'number',
+      checkbox: 'checkbox',
+      date: 'date',
+      single_select: 'single_select',
+      singleselect: 'single_select',
+      select: 'single_select',
+      multi_select: 'multi_select',
+      multiselect: 'multi_select',
+      created_at: 'created_at',
+      createdat: 'created_at',
+      last_updated: 'last_updated',
+      lastupdated: 'last_updated',
+      image: 'image',
+      url: 'url',
+      definition: 'definition',
+    };
+    const canonical = aliases[normalized];
+    if (!canonical) {
+      throw new Error(
+        `Unsupported column type: ${raw}. Supported types: text, number, checkbox, date, single_select, multi_select, created_at, last_updated, image, url, definition`
+      );
+    }
+    return canonical;
+  }
+
   /**
-   * Create an Advanced Table: a tag Rem, the table Rem, and text-compatible
-   * property children. Requested column types are reported honestly via
-   * `typeApplied` (RemNote assigns property types from the created property;
-   * requested non-text types are reported as not applied).
+   * Apply a requested column type when the RemNote SDK exposes a setter.
+   * SDK 0.0.46 only exposes getPropertyType(); if a future SDK adds
+   * setPropertyType/setFieldType on Rem objects we call it and verify via
+   * readback. Returns false when no setter is available.
+   */
+  private async tryApplyPropertyType(property: PluginRem, type: string): Promise<boolean> {
+    const record = property as unknown as Record<string, unknown>;
+    for (const methodName of ['setPropertyType', 'setFieldType']) {
+      const setter = record[methodName];
+      if (typeof setter === 'function') {
+        await (setter as (value: string) => Promise<void>).call(property, type);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Create an Advanced Table: a tag Rem, the table Rem, and property
+   * children. Requested column types are validated and applied when the
+   * RemNote SDK exposes a setter; otherwise `typeApplied` is false and
+   * `typeNote` explains that RemNote assigns the actual property type via
+   * its UI (SDK 0.0.46 exposes no property-type setter).
    */
   async createTable(params: CreateTableParams): Promise<CreateTableResult> {
     if (!this.settings.acceptWriteOperations) {
@@ -5076,6 +5247,17 @@ export class RemAdapter {
     if (!Array.isArray(params.columns) || params.columns.length === 0) {
       throw new Error('columns must contain at least one property definition');
     }
+    const validatedColumns = params.columns.map((definition) => {
+      if (!definition || typeof definition !== 'object') {
+        throw new Error('each column definition must be an object with a name');
+      }
+      const name = this.requireString(definition.name, 'column name');
+      if (!name.trim()) {
+        throw new Error('column name must be a non-empty string');
+      }
+      const requestedType = this.normalizeRequestedColumnType(definition.type);
+      return { name, requestedType };
+    });
     const parent = params.parentRemId
       ? await this.plugin.rem.findOne(this.requireNonEmptyString(params.parentRemId, 'parentRemId'))
       : undefined;
@@ -5092,27 +5274,33 @@ export class RemAdapter {
       if (!table) throw new Error('Failed to create table');
       if (parent) await table.setParent(parent);
       const columns: CreateTableResult['columns'] = [];
-      for (const definition of params.columns) {
-        if (!definition || typeof definition !== 'object') {
-          throw new Error('each column definition must be an object with a name');
-        }
-        const name = this.requireString(definition.name, 'column name');
-        if (!name.trim()) {
-          throw new Error('column name must be a non-empty string');
-        }
+      for (const definition of validatedColumns) {
+        const { name, requestedType } = definition;
         const property = await this.plugin.rem.createRem();
         if (!property) throw new Error(`Failed to create table property: ${name}`);
         await property.setText([name]);
         await property.setIsProperty(true);
         await property.setParent(tag);
-        const actualType = String((await property.getPropertyType()) ?? 'text');
-        const requestedType = definition.type ?? 'text';
+        let actualType = this.normalizePropertyTypeLabel(await property.getPropertyType());
+        let typeNote: string | undefined;
+        if (actualType !== requestedType) {
+          const setterApplied = await this.tryApplyPropertyType(property, requestedType);
+          if (setterApplied) {
+            actualType = this.normalizePropertyTypeLabel(await property.getPropertyType());
+          }
+          if (actualType !== requestedType) {
+            typeNote = setterApplied
+              ? `Requested column type ${requestedType} could not be verified after applying (actual ${actualType}).`
+              : "RemNote plugin SDK does not expose a property-type setter; requested type was not applied. Set the column type in RemNote's table UI.";
+          }
+        }
         columns.push({
           propertyId: property._id,
           name,
           requestedType,
           actualType,
-          typeApplied: requestedType === actualType || requestedType === 'text',
+          typeApplied: actualType === requestedType,
+          ...(typeNote ? { typeNote } : {}),
         });
       }
       // The tag Rem is the canonical table Rem: it owns the property
@@ -5975,6 +6163,50 @@ export class RemAdapter {
       propertyRemId,
       valueKind: normalizedValue.kind,
     };
+  }
+
+  /**
+   * Read a tag-property value for a set of Rems (read-only; missing tags or
+   * unset values return an empty string). Used for sorting siblings by
+   * property in the server plan journal.
+   */
+  async getPropertyValues(params: GetPropertyValuesParams): Promise<GetPropertyValuesResult> {
+    const propertyRemId = this.requireNonEmptyString(params.propertyRemId, 'propertyRemId');
+    if (!Array.isArray(params.remIds) || params.remIds.length === 0) {
+      throw new Error('remIds must be a non-empty array of Rem IDs');
+    }
+    const remIds = params.remIds.map((remId, index) =>
+      this.requireNonEmptyString(remId, `remIds[${index}]`)
+    );
+    const property = await this.plugin.rem.findOne(propertyRemId);
+    if (!property) {
+      throw new Error(`Property not found: ${propertyRemId}`);
+    }
+    const propertyRecord = property as unknown as {
+      isProperty?: () => Promise<boolean>;
+    };
+    if (typeof propertyRecord.isProperty === 'function') {
+      const isProperty = await propertyRecord.isProperty();
+      if (!isProperty) {
+        throw new Error(`Rem is not a property: ${propertyRemId}`);
+      }
+    }
+    const propertyType = this.normalizePropertyTypeLabel(await property.getPropertyType());
+    const propertyTitle = await this.extractText(property.text);
+    const values: Array<{ remId: string; value: string }> = [];
+    for (const remId of remIds) {
+      const rem = await this.plugin.rem.findOne(remId);
+      if (!rem) {
+        throw new Error(`Note not found: ${remId}`);
+      }
+      let value = '';
+      const rawValue = await rem.getTagPropertyValue(propertyRemId);
+      if (rawValue && rawValue.length > 0) {
+        value = await this.extractText(rawValue);
+      }
+      values.push({ remId, value });
+    }
+    return { propertyRemId, propertyTitle, propertyType, values };
   }
 
   /**

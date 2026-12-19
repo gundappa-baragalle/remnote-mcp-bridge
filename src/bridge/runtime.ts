@@ -461,6 +461,8 @@ class BridgeRuntimeController implements BridgeRuntime {
           mergeFromRemId: payload.mergeFromRemId as string | undefined,
           richText: payload.richText as RichTextToken[] | undefined,
           richTextBack: payload.richTextBack as RichTextToken[] | undefined,
+          frontCardHint: payload.frontCardHint as string | null | undefined,
+          backCardHint: payload.backCardHint as string | null | undefined,
         });
         this.stats = { ...this.stats, updated: this.stats.updated + 1 };
         this.addHistoryEntry('update', result.titles || ['Note updated'], result.remIds);
@@ -570,6 +572,15 @@ class BridgeRuntimeController implements BridgeRuntime {
         this.stats = { ...this.stats, updated: this.stats.updated + 1 };
         this.addHistoryEntry('update', ['Property updated'], [result.remId]);
         this.emit();
+        return result;
+      }
+
+      case 'get_property_values': {
+        const result = await this.adapter.getPropertyValues({
+          remIds: payload.remIds as string[],
+          propertyRemId: payload.propertyRemId as string,
+        });
+        this.addHistoryEntry('read', [`Property values: ${result.propertyTitle}`]);
         return result;
       }
 
