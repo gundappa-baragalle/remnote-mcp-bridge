@@ -3546,6 +3546,8 @@ describe('RemAdapter', () => {
         codeLanguage: 'typescript',
         isQuote: true,
         isListItem: true,
+        multipleChoice: false,
+        isCardItem: false,
       });
       expect(await testRem.hasPowerup('x')).toBe(true);
       expect(await testRem.isQuote()).toBe(true);
@@ -3573,6 +3575,8 @@ describe('RemAdapter', () => {
         isExtraCardDetail: false,
         isQuote: false,
         isListItem: false,
+        multipleChoice: false,
+        isCardItem: false,
       });
       expect(await testRem.hasPowerup('t')).toBe(false);
       expect(await testRem.hasPowerup('cd')).toBe(false);
@@ -3631,7 +3635,62 @@ describe('RemAdapter', () => {
         todoStatus: 'Todo',
         isQuote: false,
         isListItem: false,
+        multipleChoice: false,
+        isCardItem: false,
       });
+    });
+
+    it('should set multiple-choice questions, card-item options, and correct answers honestly', async () => {
+      plugin.addTestRem('mc_question', 'Which gas?');
+      const optionA = plugin.addTestRem('mc_option_a', 'Oxygen');
+      const optionB = plugin.addTestRem('mc_option_b', 'Nitrogen');
+      await optionA.setParent((await plugin.rem.findOne('mc_question')) as never);
+      await optionB.setParent((await plugin.rem.findOne('mc_question')) as never);
+
+      const question = await adapter.setRemFeatures({
+        remId: 'mc_question',
+        multipleChoice: true,
+      });
+      expect(question.multipleChoice).toBe(true);
+      expect(await (await plugin.rem.findOne('mc_question'))!.hasPowerup('mc')).toBe(true);
+
+      for (const optionId of ['mc_option_a', 'mc_option_b']) {
+        const res = await adapter.setRemFeatures({ remId: optionId, isCardItem: true });
+        expect(res.isCardItem).toBe(true);
+      }
+      expect(await optionB.isCardItem()).toBe(true);
+
+      // Setter present on this mock Rem: the correct-answer flag is applied.
+      const correct = await adapter.setRemFeatures({
+        remId: 'mc_option_b',
+        multipleChoiceCorrectAnswer: true,
+      });
+      expect(correct.multipleChoiceCorrectNote).toBeUndefined();
+      expect(optionB.getMultipleChoiceCorrectAnswerMock()).toBe(true);
+
+      // Setter absent (SDK 0.0.46 shape): honest note, no throw, other fields still apply.
+      (optionA as unknown as Record<string, unknown>).setIsMultipleChoiceCorrectAnswerCardItem =
+        undefined;
+      const noted = await adapter.setRemFeatures({
+        remId: 'mc_option_a',
+        multipleChoiceCorrectAnswer: true,
+      });
+      expect(noted.multipleChoiceCorrectNote).toContain('does not expose');
+      expect(noted.multipleChoiceCorrectNote).toContain('first option');
+
+      const cleared = await adapter.setRemFeatures({
+        remId: 'mc_question',
+        multipleChoice: false,
+      });
+      expect(cleared.multipleChoice).toBe(false);
+      expect(await (await plugin.rem.findOne('mc_question'))!.hasPowerup('mc')).toBe(false);
+
+      const fullQuestion = await adapter.readNote({
+        remId: 'mc_question',
+        view: 'full',
+        contentMode: 'none',
+      });
+      expect(fullQuestion.features).toMatchObject({ multipleChoice: false, isCardItem: false });
     });
   });
 
@@ -3916,6 +3975,7 @@ describe('RemAdapter', () => {
       plugin.addTestPowerupRem('x', 'powerup_extra_detail_rem_id', 'Extra Card Detail');
       plugin.addTestPowerupRem('cd', 'powerup_code_rem_id', 'Code');
       plugin.addTestPowerupRem('t', 'powerup_todo_rem_id', 'Todo');
+      plugin.addTestPowerupRem('mc', 'powerup_multiple_choice_rem_id', 'Multiple Choice');
 
       const status = await adapter.getStatus();
 
@@ -3923,6 +3983,7 @@ describe('RemAdapter', () => {
         x: 'powerup_extra_detail_rem_id',
         cd: 'powerup_code_rem_id',
         t: 'powerup_todo_rem_id',
+        mc: 'powerup_multiple_choice_rem_id',
       });
     });
   });
@@ -5087,6 +5148,8 @@ describe('RemAdapter', () => {
         isExtraCardDetail: false,
         isQuote: false,
         isListItem: false,
+        multipleChoice: false,
+        isCardItem: false,
       });
     });
 

@@ -402,6 +402,9 @@ export interface SetRemFeaturesParams {
   isQuote?: boolean;
   isListItem?: boolean;
   templateRemId?: string | null;
+  multipleChoice?: boolean;
+  isCardItem?: boolean;
+  multipleChoiceCorrectAnswer?: boolean;
 }
 
 export interface ControlledRemFeatures {
@@ -411,10 +414,13 @@ export interface ControlledRemFeatures {
   isQuote: boolean;
   isListItem: boolean;
   templateRemId?: string;
+  multipleChoice: boolean;
+  isCardItem: boolean;
 }
 
 export interface SetRemFeaturesResult extends ControlledRemFeatures {
   remId: string;
+  multipleChoiceCorrectNote?: string;
 }
 
 export interface CreateTableParams {
@@ -685,6 +691,7 @@ const EXPOSED_POWERUP_CODES = [
   BuiltInPowerupCodes.Todo,
   BuiltInPowerupCodes.Code,
   BuiltInPowerupCodes.AppliedTemplates,
+  BuiltInPowerupCodes.MultipleChoice,
 ] as const;
 
 /** Default max content length for search markdown rendering. */
@@ -1306,15 +1313,25 @@ export class RemAdapter {
         ? await (rem.getPowerupProperty(code, slot) as Promise<string | undefined>)
         : undefined;
 
-    const [isExtraCardDetail, hasTodo, hasCode, hasTemplate, isQuote, isListItem] =
-      await Promise.all([
-        hasPowerup(BuiltInPowerupCodes.ExtraCardDetail),
-        hasPowerup(BuiltInPowerupCodes.Todo),
-        hasPowerup(BuiltInPowerupCodes.Code),
-        hasPowerup(BuiltInPowerupCodes.AppliedTemplates),
-        typeof record.isQuote === 'function' ? rem.isQuote() : Promise.resolve(false),
-        typeof record.isListItem === 'function' ? rem.isListItem() : Promise.resolve(false),
-      ]);
+    const [
+      isExtraCardDetail,
+      hasTodo,
+      hasCode,
+      hasTemplate,
+      isQuote,
+      isListItem,
+      multipleChoice,
+      isCardItem,
+    ] = await Promise.all([
+      hasPowerup(BuiltInPowerupCodes.ExtraCardDetail),
+      hasPowerup(BuiltInPowerupCodes.Todo),
+      hasPowerup(BuiltInPowerupCodes.Code),
+      hasPowerup(BuiltInPowerupCodes.AppliedTemplates),
+      typeof record.isQuote === 'function' ? rem.isQuote() : Promise.resolve(false),
+      typeof record.isListItem === 'function' ? rem.isListItem() : Promise.resolve(false),
+      hasPowerup(BuiltInPowerupCodes.MultipleChoice),
+      typeof record.isCardItem === 'function' ? rem.isCardItem() : Promise.resolve(false),
+    ]);
 
     const template =
       hasTemplate && typeof record.getPowerupPropertyAsRem === 'function'
@@ -1332,6 +1349,8 @@ export class RemAdapter {
       isQuote,
       isListItem,
       ...(template ? { templateRemId: template._id } : {}),
+      multipleChoice,
+      isCardItem,
     };
   }
 
@@ -5019,10 +5038,13 @@ export class RemAdapter {
       params.codeLanguage !== undefined ||
       params.isQuote !== undefined ||
       params.isListItem !== undefined ||
-      params.templateRemId !== undefined;
+      params.templateRemId !== undefined ||
+      params.multipleChoice !== undefined ||
+      params.isCardItem !== undefined ||
+      params.multipleChoiceCorrectAnswer !== undefined;
     if (!hasFeatureField) {
       throw new Error(
-        'set_rem_features requires at least one of isExtraCardDetail, todoStatus, codeLanguage, isQuote, isListItem, templateRemId'
+        'set_rem_features requires at least one of isExtraCardDetail, todoStatus, codeLanguage, isQuote, isListItem, templateRemId, multipleChoice, isCardItem, multipleChoiceCorrectAnswer'
       );
     }
 
@@ -5088,7 +5110,53 @@ export class RemAdapter {
       }
     }
 
-    return { remId, ...(await this.getControlledRemFeatures(rem)) };
+    if (params.multipleChoice !== undefined) {
+      if (params.multipleChoice) {
+        await rem.addPowerup(BuiltInPowerupCodes.MultipleChoice);
+      } else {
+        await rem.removePowerup(BuiltInPowerupCodes.MultipleChoice);
+      }
+    }
+
+    if (params.isCardItem !== undefined) {
+      const setIsCardItem = (rem as unknown as Record<string, unknown>).setIsCardItem;
+      if (typeof setIsCardItem !== 'function') {
+        throw new Error('Current RemNote SDK does not expose setIsCardItem for this Rem.');
+      }
+      await (setIsCardItem as (value: boolean) => Promise<void>).call(
+        rem,
+        this.requireBoolean(params.isCardItem, 'isCardItem')
+      );
+    }
+
+    let multipleChoiceCorrectNote: string | undefined;
+    if (params.multipleChoiceCorrectAnswer !== undefined) {
+      const requested = this.requireBoolean(
+        params.multipleChoiceCorrectAnswer,
+        'multipleChoiceCorrectAnswer'
+      );
+      // RemNote stores the correct-option flag as an internal Rem attribute
+      // (setIsMultipleChoiceCorrectAnswerCardItem in the app). SDK 0.0.46
+      // exposes no plugin API for it; call the setter if a future SDK adds
+      // it, otherwise report honestly. RemNote treats the first option
+      // (index 0) as correct when no option is flagged, and shuffles
+      // options in practice, so placing the correct option first works.
+      const setter = (rem as unknown as Record<string, unknown>)
+        .setIsMultipleChoiceCorrectAnswerCardItem;
+      if (typeof setter === 'function') {
+        await (setter as (value: boolean) => Promise<void>).call(rem, requested);
+      } else {
+        multipleChoiceCorrectNote = requested
+          ? 'RemNote plugin SDK does not expose a multiple-choice correct-answer setter; correctness was not flagged explicitly. RemNote treats the first option (index 0) as correct when no option is flagged, and shuffles options in practice — place the correct option first, or mark it in RemNote via the option menu ("Correct Answer").'
+          : 'RemNote plugin SDK does not expose a multiple-choice correct-answer setter; this Rem was not explicitly unmarked. Mark correct/incorrect in RemNote via the option menu ("Correct Answer" / "Incorrect Answer").';
+      }
+    }
+
+    return {
+      remId,
+      ...(await this.getControlledRemFeatures(rem)),
+      ...(multipleChoiceCorrectNote ? { multipleChoiceCorrectNote } : {}),
+    };
   }
 
   /**

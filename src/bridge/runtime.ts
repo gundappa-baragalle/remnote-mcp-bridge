@@ -593,6 +593,9 @@ class BridgeRuntimeController implements BridgeRuntime {
           isQuote: payload.isQuote as boolean | undefined,
           isListItem: payload.isListItem as boolean | undefined,
           templateRemId: payload.templateRemId as string | null | undefined,
+          multipleChoice: payload.multipleChoice as boolean | undefined,
+          isCardItem: payload.isCardItem as boolean | undefined,
+          multipleChoiceCorrectAnswer: payload.multipleChoiceCorrectAnswer as boolean | undefined,
         });
         this.stats = { ...this.stats, updated: this.stats.updated + 1 };
         this.addHistoryEntry('update', ['Rem features updated'], [result.remId]);
