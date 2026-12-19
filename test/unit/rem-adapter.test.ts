@@ -5859,4 +5859,234 @@ describe('RemAdapter', () => {
       ]);
     });
   });
+
+  describe('createMultipleChoice', () => {
+    it('creates MC question with correct option first, card items, rationales, explanation, and reuses setRemFeatures', async () => {
+      const parent = plugin.addTestRem('mcq_parent', 'MCQ Parent');
+      const refTarget = plugin.addTestRem('mcq_ref_target', 'Mercury');
+      const setFeaturesSpy = vi.spyOn(adapter, 'setRemFeatures');
+
+      const result = await adapter.createMultipleChoice({
+        question: 'Which planet is closest to [[id:mcq_ref_target]]?',
+        options: [
+          { text: 'Venus', rationale: 'Second planet from the Sun.' },
+          { text: 'Mars' },
+          { text: 'Earth', rationale: 'Third planet from the Sun.' },
+        ],
+        correctOption: 2,
+        parentRemId: parent._id,
+        explanation: 'Order from Sun: Mercury, Venus, Earth, Mars.',
+      });
+
+      expect(result.correctOptionText).toBe('Earth');
+      expect(result.correctOptionId).toBe(result.optionRemIds[0]);
+      expect(result.optionRemIds).toHaveLength(3);
+      expect(result.title).toContain(refTarget._id === 'mcq_ref_target' ? 'Mercury' : '');
+
+      const questionRem = await plugin.rem.findOne(result.questionRemId);
+      expect(questionRem).toBeDefined();
+      expect(await questionRem?.getParentRem()).toBe(parent);
+      expect(await questionRem?.hasPowerup(BuiltInPowerupCodes.MultipleChoice)).toBe(true);
+
+      const children = await questionRem!.getChildrenRem();
+      expect(children).toHaveLength(4);
+      expect(children[0]._id).toBe(result.correctOptionId);
+      expect(children[0].text).toEqual(['Earth']);
+      expect(children[1].text).toEqual(['Venus']);
+      expect(children[2].text).toEqual(['Mars']);
+      expect(children[3].text).toEqual(['Order from Sun: Mercury, Venus, Earth, Mars.']);
+      expect(await children[3].hasPowerup(BuiltInPowerupCodes.ExtraCardDetail)).toBe(true);
+
+      for (let i = 0; i < 3; i += 1) {
+        expect(await children[i].isCardItem()).toBe(true);
+      }
+
+      const earthRationales = await children[0].getChildrenRem();
+      expect(earthRationales).toHaveLength(1);
+      expect(earthRationales[0].text).toEqual(['Third planet from the Sun.']);
+      expect(await earthRationales[0].hasPowerup(BuiltInPowerupCodes.ExtraCardDetail)).toBe(true);
+
+      const venusRationales = await children[1].getChildrenRem();
+      expect(venusRationales).toHaveLength(1);
+      expect(venusRationales[0].text).toEqual(['Second planet from the Sun.']);
+      expect(await venusRationales[0].hasPowerup(BuiltInPowerupCodes.ExtraCardDetail)).toBe(true);
+
+      const marsRationales = await children[2].getChildrenRem();
+      expect(marsRationales).toHaveLength(0);
+
+      expect(setFeaturesSpy).toHaveBeenCalledWith({
+        remId: result.questionRemId,
+        multipleChoice: true,
+      });
+      expect(setFeaturesSpy).toHaveBeenCalledWith({
+        remId: children[0]._id,
+        isCardItem: true,
+      });
+      expect(setFeaturesSpy).toHaveBeenCalledWith({
+        remId: earthRationales[0]._id,
+        isExtraCardDetail: true,
+      });
+      expect(setFeaturesSpy).toHaveBeenCalledWith({
+        remId: children[3]._id,
+        isExtraCardDetail: true,
+      });
+      setFeaturesSpy.mockRestore();
+    });
+
+    it('accepts exact option text for correctOption and reorders it to index 0', async () => {
+      const result = await adapter.createMultipleChoice({
+        question: 'Capital of France?',
+        options: [{ text: 'Berlin' }, { text: 'Paris' }, { text: 'Rome' }],
+        correctOption: 'Paris',
+      });
+
+      expect(result.correctOptionText).toBe('Paris');
+      expect(result.correctOptionId).toBe(result.optionRemIds[0]);
+      const questionRem = await plugin.rem.findOne(result.questionRemId);
+      const children = await questionRem!.getChildrenRem();
+      expect(children.map((c) => c.text[0])).toEqual(['Paris', 'Berlin', 'Rome']);
+    });
+
+    it('validates all inputs before creating any Rem', async () => {
+      const createSpy = vi.spyOn(plugin.rem, 'createRem');
+
+      await expect(
+        adapter.createMultipleChoice({
+          question: 'Only one option?',
+          options: [{ text: 'Solo' }],
+          correctOption: 0,
+        })
+      ).rejects.toThrow('at least 2');
+
+      await expect(
+        adapter.createMultipleChoice({
+          question: 'Duplicate options?',
+          options: [{ text: 'Same' }, { text: ' Same ' }],
+          correctOption: 0,
+        })
+      ).rejects.toThrow('Duplicate option text');
+
+      await expect(
+        adapter.createMultipleChoice({
+          question: 'Missing correct text?',
+          options: [{ text: 'A' }, { text: 'B' }],
+          correctOption: 'C',
+        })
+      ).rejects.toThrow('must match exactly one option text');
+
+      await expect(
+        adapter.createMultipleChoice({
+          question: 'Out of range?',
+          options: [{ text: 'A' }, { text: 'B' }],
+          correctOption: 2,
+        })
+      ).rejects.toThrow('out of range');
+
+      await expect(
+        adapter.createMultipleChoice({
+          question: 'Missing parent?',
+          options: [{ text: 'A' }, { text: 'B' }],
+          correctOption: 0,
+          parentRemId: 'does_not_exist',
+        })
+      ).rejects.toThrow('Parent note not found');
+
+      expect(createSpy).not.toHaveBeenCalled();
+      createSpy.mockRestore();
+    });
+
+    it('blocks creation when acceptWriteOperations is false', async () => {
+      adapter.updateSettings({ acceptWriteOperations: false });
+      const createSpy = vi.spyOn(plugin.rem, 'createRem');
+
+      await expect(
+        adapter.createMultipleChoice({
+          question: 'Blocked?',
+          options: [{ text: 'A' }, { text: 'B' }],
+          correctOption: 0,
+        })
+      ).rejects.toThrow('Write operations are disabled');
+
+      expect(createSpy).not.toHaveBeenCalled();
+      createSpy.mockRestore();
+    });
+
+    it('removes every created Rem when a mid-creation step fails', async () => {
+      const removedIds: string[] = [];
+      const createdIds: string[] = [];
+      const originalImpl = plugin.rem.createRem.getMockImplementation()!;
+      plugin.rem.createRem.mockImplementation(async () => {
+        const created = await originalImpl();
+        if (created) {
+          createdIds.push(created._id);
+          const originalRemove = created.remove.bind(created);
+          created.remove = async () => {
+            removedIds.push(created._id);
+            await originalRemove();
+          };
+        }
+        return created;
+      });
+
+      const originalSetFeatures = RemAdapter.prototype.setRemFeatures;
+      let cardItemCalls = 0;
+      const setFeaturesSpy = vi
+        .spyOn(adapter, 'setRemFeatures')
+        .mockImplementation(async (params) => {
+          if (params.isCardItem) {
+            cardItemCalls += 1;
+            if (cardItemCalls === 2) {
+              throw new Error('simulated card item failure');
+            }
+          }
+          return await originalSetFeatures.call(adapter, params);
+        });
+
+      try {
+        await expect(
+          adapter.createMultipleChoice({
+            question: 'Rollback test?',
+            options: [
+              { text: 'First', rationale: 'Rationale 1' },
+              { text: 'Second', rationale: 'Rationale 2' },
+            ],
+            correctOption: 0,
+            explanation: 'Should not survive',
+          })
+        ).rejects.toThrow('simulated card item failure');
+
+        // Removed in reverse creation order: option2, rationale1, option1, question
+        expect(createdIds).toHaveLength(4);
+        expect(removedIds).toEqual([...createdIds].reverse());
+      } finally {
+        plugin.rem.createRem.mockImplementation(originalImpl);
+        setFeaturesSpy.mockRestore();
+      }
+    });
+
+    it('returns resolved title even when createRem handle keeps stale empty text', async () => {
+      const originalImpl = plugin.rem.createRem.getMockImplementation()!;
+      let first = true;
+      plugin.rem.createRem.mockImplementation(async () => {
+        const created = await originalImpl();
+        if (first && created) {
+          first = false;
+          // Live RemNote SDK returns an immutable snapshot handle whose .text
+          // stays [] after setText(); title must come from the parsed rich text.
+          created.setText = async () => undefined;
+        }
+        return created;
+      });
+      try {
+        const result = await adapter.createMultipleChoice({
+          question: 'Stale handle test?',
+          options: [{ text: 'Alpha' }, { text: 'Beta' }],
+          correctOption: 1,
+        });
+        expect(result.title).toBe('Stale handle test?');
+      } finally {
+        plugin.rem.createRem.mockImplementation(originalImpl);
+      }
+    });
+  });
 });

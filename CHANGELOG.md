@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic
 Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.23.0] - 2026-12-20
+
+### Added
+
+- Add `create_multiple_choice` bridge action to create native multiple-choice cards atomically in one call: validates
+  question, options (`>= 2`, no duplicates), `correctOption` (index or exact option text), optional `explanation`, and
+  optional `parentRemId` before creating any Rem; reorders options so the correct option is index `0` (SDK 0.0.46 has
+  no correct-answer setter and RemNote treats the first option as correct by default); reuses `setRemFeatures` for
+  `multipleChoice`, `isCardItem`, and `isExtraCardDetail` (option rationales + question explanation); and removes every
+  created Rem on mid-creation failure. Card hints (`frontCardHint`/`backCardHint`) are intentionally scoped out because
+  live MC Rems are forward-only with empty `backText` and `query_cards` does not expose hints.
+
 ## [0.22.2] - 2026-12-20
 
 ### Fixed
