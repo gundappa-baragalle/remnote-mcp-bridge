@@ -613,6 +613,11 @@ export interface TagInfo {
   name: string;
 }
 
+export interface AliasDetail {
+  aliasRemId: string;
+  text: string;
+}
+
 export interface AncestorInfo {
   remId: string;
   title: string;
@@ -1547,21 +1552,27 @@ export class RemAdapter {
     return { title: title.text, inlineRefs: title.inlineRefs };
   }
 
+  private async getAliasDetails(rem: PluginRem): Promise<AliasDetail[]> {
+    if (!('getAliases' in rem) || typeof rem.getAliases !== 'function') return [];
+    const aliasRems: PluginRem[] = await rem.getAliases();
+    if (!aliasRems || aliasRems.length === 0) return [];
+
+    const results: AliasDetail[] = [];
+    for (const aliasRem of aliasRems) {
+      const text = await this.extractText(aliasRem.text);
+      if (text) {
+        results.push({ aliasRemId: aliasRem._id, text });
+      }
+    }
+    return results;
+  }
+
   /**
    * Get alternate names for a Rem via the SDK aliases API.
    * The SDK returns alias Rems whose `.text` contains the alias content.
    */
   private async getAliases(rem: PluginRem): Promise<string[]> {
-    if (!('getAliases' in rem) || typeof rem.getAliases !== 'function') return [];
-    const aliasRems: PluginRem[] = await rem.getAliases();
-    if (!aliasRems || aliasRems.length === 0) return [];
-
-    const results: string[] = [];
-    for (const aliasRem of aliasRems) {
-      const text = await this.extractText(aliasRem.text);
-      if (text) results.push(text);
-    }
-    return results;
+    return (await this.getAliasDetails(rem)).map((alias) => alias.text);
   }
 
   /**
@@ -3072,16 +3083,18 @@ export class RemAdapter {
   private async applyPreparedMarkdownTokensToRem(
     rem: PluginRem,
     preparedMarkdown: PreparedMarkdown
-  ): Promise<void> {
+  ): Promise<RichTextInterface | undefined> {
     if (
       preparedMarkdown.idReferenceTokens.length === 0 &&
       preparedMarkdown.literalTokens.length === 0
     ) {
-      return;
+      return rem.text;
     }
 
+    let nextText: RichTextInterface | undefined = rem.text;
     if (rem.text) {
-      await rem.setText(await this.replaceMarkdownTokensInRichText(rem.text, preparedMarkdown));
+      nextText = await this.replaceMarkdownTokensInRichText(rem.text, preparedMarkdown);
+      await rem.setText(nextText);
     }
 
     if (rem.backText) {
@@ -3089,6 +3102,7 @@ export class RemAdapter {
         await this.replaceMarkdownTokensInRichText(rem.backText, preparedMarkdown)
       );
     }
+    return nextText;
   }
 
   private removeRichTextPrefix(
@@ -3274,14 +3288,14 @@ export class RemAdapter {
   private async createSingleRemWithPreparedMarkdown(
     preparedMarkdown: PreparedMarkdown,
     parentId?: string
-  ): Promise<PluginRem> {
+  ): Promise<{ rem: PluginRem; text: RichTextInterface | undefined }> {
     const rem = await this.plugin.rem.createSingleRemWithMarkdown(
       preparedMarkdown.markdown,
       parentId
     );
     if (!rem) throw new Error('Failed to create Rem');
-    await this.applyPreparedMarkdownTokensToRem(rem, preparedMarkdown);
-    return rem;
+    const text = await this.applyPreparedMarkdownTokensToRem(rem, preparedMarkdown);
+    return { rem, text };
   }
 
   private requireString(value: unknown, fieldName: string): string {
@@ -3940,18 +3954,21 @@ export class RemAdapter {
       }
 
       return await this.runInTransaction(async () => {
-        const titleRem = await this.createSingleRemWithPreparedMarkdown(preparedTitle!, parentId);
+        const { rem: titleRem, text: titleRichText } =
+          await this.createSingleRemWithPreparedMarkdown(preparedTitle!, parentId);
 
         if (asDocument) {
           await this.setRemDocumentStatus(titleRem, true);
         }
 
         await this.addTagRemIdsToRem(titleRem, tagRemIds);
-        const primaryTitle = await this.extractText(titleRem.text);
+        const primaryTitle = await this.extractText(titleRichText);
         await this.addAliasesToRem(titleRem, aliases, primaryTitle);
 
         remIds.push(titleRem._id);
-        titles.push(title);
+        const hasTitleTokens =
+          preparedTitle!.idReferenceTokens.length > 0 || preparedTitle!.literalTokens.length > 0;
+        titles.push(hasTitleTokens ? primaryTitle || title : title);
 
         if (hasContent) {
           if (preparedContent) {
@@ -4150,6 +4167,7 @@ export class RemAdapter {
     ancestors?: AncestorInfo[];
     ancestorsTruncated?: boolean;
     aliases?: string[];
+    aliasDetails?: AliasDetail[];
     tags?: TagInfo[];
     remType: RemClassification;
     cardDirection?: CardDirection;
@@ -4186,6 +4204,7 @@ export class RemAdapter {
       remType,
       cardDirection,
       aliases,
+      aliasDetails,
       tags,
       parentContext,
       ancestorContext,
@@ -4195,11 +4214,13 @@ export class RemAdapter {
       view !== 'compact' && rem.backText
         ? rem.getPracticeDirection().then((direction) => this.mapCardDirection(direction))
         : Promise.resolve(undefined),
-      view !== 'compact' ? this.getAliases(rem) : Promise.resolve([]),
+      view === 'standard' ? this.getAliases(rem) : Promise.resolve([]),
+      view === 'full' ? this.getAliasDetails(rem) : Promise.resolve([]),
       view !== 'compact' ? this.getTags(rem, tagNameCache) : Promise.resolve([]),
       this.getParentContext(rem),
       this.getAncestors(rem, ancestorDepth),
     ]);
+    const effectiveAliases = view === 'full' ? aliasDetails.map((alias) => alias.text) : aliases;
 
     const headline = this.formatHeadline(title, detail, remType);
     const media = params.includeMediaMetadata
@@ -4252,7 +4273,8 @@ export class RemAdapter {
       ...(view !== 'compact' && inlineRefs.length > 0 ? { inlineRefs } : {}),
       ...parentContext,
       ...ancestorContext,
-      ...(view !== 'compact' && aliases.length > 0 ? { aliases } : {}),
+      ...(view !== 'compact' && effectiveAliases.length > 0 ? { aliases: effectiveAliases } : {}),
+      ...(view === 'full' && aliasDetails.length > 0 ? { aliasDetails } : {}),
       ...(view !== 'compact' && tags.length > 0 ? { tags } : {}),
       remType,
       ...(view !== 'compact' && cardDirection ? { cardDirection } : {}),
@@ -6591,9 +6613,9 @@ export class RemAdapter {
       );
     }
 
-    // 3. Extract rows: get tagged rems
-    // TODO: Replace this full fetch + slice with SDK-level pagination or chunked iteration once available.
-    // Large tables currently require loading every tagged row before applying limit/offset here.
+    // 3. Extract rows: RemNote SDK 0.0.46 only exposes `taggedRem(): Promise<RemObject[]>`
+    // with no offset/limit or cursor parameter, so slicing after fetching all tagged Rems is
+    // currently the only SDK-supported pagination mechanism.
     const allTaggedRems =
       'taggedRem' in tableRem && typeof tableRem.taggedRem === 'function'
         ? await tableRem.taggedRem()

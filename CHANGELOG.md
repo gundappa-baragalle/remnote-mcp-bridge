@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic
 Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.23.1] - 2026-12-20
+
+### Added
+
+- Expose `aliasDetails` (`Array<{ aliasRemId, text }>`) on `read_note` when `view: "full"` (omitted in
+  `compact`/`standard` views and when empty), making alias Rem IDs discoverable for `set_property`
+  `rem_reference.aliasId`.
+
+### Fixed
+
+- Return the resolved `primaryTitle` (with `[[id:<remId>]]` placeholders expanded) in `create_note`'s `titles[0]`
+  instead of the raw input title — even when RemNote's `createSingleRemWithMarkdown` handle keeps stale placeholder
+  text after `setText()`.
+- Replace the stale `read_table` pagination `TODO` with an accurate note documenting the SDK `0.0.46`
+  `taggedRem()` constraint.
+
 ## [0.23.0] - 2026-12-20
 
 ### Added

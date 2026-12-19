@@ -29,7 +29,8 @@ discontinued; maintained CLI code lives in `remnote-mcp-server/src/remnote-cli/`
 - `create_note` (simple note creation, optional root document status, hierarchical markdown import, markdown flashcards)
 - `search`
 - `search_by_tag`
-- `read_note`
+- `read_note` (`view: "full"` additionally exposes `aliasDetails` with alias Rem IDs, `frontCardHint`/`backCardHint`,
+  `features`, and raw rich text)
 - `get_media_locator` (capability-gated RemNote-managed image token resolution)
 - `list_children`
 - `move_note`
