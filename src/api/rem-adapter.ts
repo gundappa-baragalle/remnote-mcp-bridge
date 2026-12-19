@@ -429,6 +429,29 @@ export interface CreateTableParams {
   columns: Array<{ name: string; type?: string }>;
 }
 
+export interface MultipleChoiceOptionInput {
+  text: string;
+  rationale?: string;
+}
+
+export interface CreateMultipleChoiceParams {
+  question: string;
+  options: MultipleChoiceOptionInput[];
+  correctOption: number | string;
+  parentRemId?: string;
+  explanation?: string;
+  frontCardHint?: string;
+}
+
+export interface CreateMultipleChoiceResult {
+  questionRemId: string;
+  title: string;
+  optionRemIds: string[];
+  correctOptionId: string;
+  correctOptionText: string;
+  frontCardHint?: string;
+}
+
 export interface CreateTableResult {
   tableRemId: string;
   tablePortalRemId?: string;
@@ -5435,6 +5458,188 @@ export class RemAdapter {
         await table.remove().catch(() => undefined);
       }
       await tag.remove();
+      throw error;
+    }
+  }
+
+  /**
+   * Create a native RemNote multiple-choice card atomically: creates the
+   * question Rem, option children with the correct option first (SDK 0.0.46
+   * has no correct-answer setter; RemNote treats index 0 as correct by
+   * default and shuffles options in practice), per-option Extra Card Detail
+   * rationales, and an optional Extra Card Detail explanation child under the
+   * question. Validates every input before creating any Rem, reuses
+   * `setRemFeatures` for all powerup/card-item writes, and removes every Rem
+   * created so far if any step fails.
+   *
+   * Optional `frontCardHint` writes `card-hint-back` onto `questionRem.text`
+   * (verified in live RemNote practice UI: renders as a lightbulb hint pill
+   * on both front and answered views). `backCardHint` is intentionally omitted
+   * because native MC cards are forward-only and never render `card-hint-front`.
+   */
+  async createMultipleChoice(
+    params: CreateMultipleChoiceParams
+  ): Promise<CreateMultipleChoiceResult> {
+    if (!this.settings.acceptWriteOperations) {
+      throw new Error('Write operations are disabled in Automation Bridge settings');
+    }
+
+    const requireTrimmed = (value: unknown, fieldName: string): string => {
+      const trimmed = this.requireNonEmptyString(value, fieldName).trim();
+      if (!trimmed) {
+        throw new Error(`${fieldName} must be a non-empty string`);
+      }
+      return trimmed;
+    };
+
+    const question = requireTrimmed(params.question, 'question');
+    if (!Array.isArray(params.options) || params.options.length < 2) {
+      throw new Error('options must contain at least 2 entries');
+    }
+
+    const validatedOptions: Array<{ text: string; rationale?: string }> = [];
+    const seenOptionTexts = new Map<string, number>();
+    for (let i = 0; i < params.options.length; i += 1) {
+      const option = params.options[i];
+      if (!option || typeof option !== 'object' || Array.isArray(option)) {
+        throw new Error(`options[${i}] must be an object with a non-empty text string`);
+      }
+      const text = requireTrimmed(option.text, `options[${i}].text`);
+      const existingIndex = seenOptionTexts.get(text);
+      if (existingIndex !== undefined) {
+        throw new Error(
+          `Duplicate option text "${text}" at options[${existingIndex}] and options[${i}]`
+        );
+      }
+      seenOptionTexts.set(text, i);
+
+      let rationale: string | undefined;
+      if (option.rationale !== undefined) {
+        rationale = requireTrimmed(option.rationale, `options[${i}].rationale`);
+      }
+      validatedOptions.push({ text, ...(rationale !== undefined ? { rationale } : {}) });
+    }
+
+    let correctIndex = -1;
+    if (typeof params.correctOption === 'number') {
+      if (
+        !Number.isInteger(params.correctOption) ||
+        params.correctOption < 0 ||
+        params.correctOption >= validatedOptions.length
+      ) {
+        throw new Error(
+          `correctOption index ${params.correctOption} is out of range (expected integer 0..${validatedOptions.length - 1})`
+        );
+      }
+      correctIndex = params.correctOption;
+    } else if (typeof params.correctOption === 'string') {
+      const target = requireTrimmed(params.correctOption, 'correctOption');
+      const matches: number[] = [];
+      for (let i = 0; i < validatedOptions.length; i += 1) {
+        if (validatedOptions[i].text === target) {
+          matches.push(i);
+        }
+      }
+      if (matches.length !== 1) {
+        throw new Error(
+          `correctOption "${target}" must match exactly one option text (found ${matches.length})`
+        );
+      }
+      correctIndex = matches[0];
+    } else {
+      throw new Error('correctOption must be an integer option index or an exact option text');
+    }
+
+    const explanation =
+      params.explanation === undefined
+        ? undefined
+        : requireTrimmed(params.explanation, 'explanation');
+
+    const frontCardHint =
+      params.frontCardHint === undefined
+        ? undefined
+        : requireTrimmed(params.frontCardHint, 'frontCardHint');
+
+    const parent = params.parentRemId
+      ? await this.plugin.rem.findOne(this.requireNonEmptyString(params.parentRemId, 'parentRemId'))
+      : undefined;
+    if (params.parentRemId && !parent) {
+      throw new Error(`Parent note not found: ${params.parentRemId}`);
+    }
+
+    // Place the correct option at index 0 while preserving distractor order.
+    const reorderedOptions = [
+      validatedOptions[correctIndex],
+      ...validatedOptions.filter((_, idx) => idx !== correctIndex),
+    ];
+
+    const createdRems: PluginRem[] = [];
+    try {
+      const questionRem = await this.plugin.rem.createRem();
+      if (!questionRem) throw new Error('Failed to create multiple-choice question Rem');
+      createdRems.push(questionRem);
+      const parsedQuestionRichText = await this.parseMarkdownWithIdReferenceTokens(question);
+      const questionRichText =
+        frontCardHint === undefined
+          ? parsedQuestionRichText
+          : this.applyCardHintEdit(parsedQuestionRichText, 'card-hint-back', frontCardHint);
+      await questionRem.setText(questionRichText);
+      if (parent) {
+        await questionRem.setParent(parent);
+      }
+      await this.setRemFeatures({ remId: questionRem._id, multipleChoice: true });
+
+      const optionRemIds: string[] = [];
+      for (let i = 0; i < reorderedOptions.length; i += 1) {
+        const option = reorderedOptions[i];
+        const optionRem = await this.plugin.rem.createRem();
+        if (!optionRem) {
+          throw new Error(`Failed to create multiple-choice option Rem: ${option.text}`);
+        }
+        createdRems.push(optionRem);
+        await optionRem.setText(await this.parseMarkdownWithIdReferenceTokens(option.text));
+        await optionRem.setParent(questionRem, i);
+        await this.setRemFeatures({ remId: optionRem._id, isCardItem: true });
+        optionRemIds.push(optionRem._id);
+
+        if (option.rationale !== undefined) {
+          const rationaleRem = await this.plugin.rem.createRem();
+          if (!rationaleRem) {
+            throw new Error(`Failed to create rationale Rem for option: ${option.text}`);
+          }
+          createdRems.push(rationaleRem);
+          await rationaleRem.setText(
+            await this.parseMarkdownWithIdReferenceTokens(option.rationale)
+          );
+          await rationaleRem.setParent(optionRem, 0);
+          await this.setRemFeatures({ remId: rationaleRem._id, isExtraCardDetail: true });
+        }
+      }
+
+      if (explanation !== undefined) {
+        const explanationRem = await this.plugin.rem.createRem();
+        if (!explanationRem) {
+          throw new Error('Failed to create multiple-choice explanation Rem');
+        }
+        createdRems.push(explanationRem);
+        await explanationRem.setText(await this.parseMarkdownWithIdReferenceTokens(explanation));
+        await explanationRem.setParent(questionRem, reorderedOptions.length);
+        await this.setRemFeatures({ remId: explanationRem._id, isExtraCardDetail: true });
+      }
+
+      const title = await this.extractText(questionRichText);
+      return {
+        questionRemId: questionRem._id,
+        title,
+        optionRemIds,
+        correctOptionId: optionRemIds[0],
+        correctOptionText: reorderedOptions[0].text,
+        ...(frontCardHint !== undefined ? { frontCardHint } : {}),
+      };
+    } catch (error) {
+      for (const created of [...createdRems].reverse()) {
+        await created.remove().catch(() => undefined);
+      }
       throw error;
     }
   }

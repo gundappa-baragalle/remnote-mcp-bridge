@@ -852,4 +852,53 @@ describe('Bridge runtime', () => {
 
     searchSpy.mockRestore();
   });
+
+  it('dispatches create_multiple_choice payload to adapter.createMultipleChoice and records stats/history', async () => {
+    plugin.setTestSetting(SETTING_WS_URL, 'ws://127.0.0.1:3002');
+    runtime = await initializeBridgeRuntime(plugin as unknown as never);
+    await wait(10);
+
+    const mcqSpy = vi.spyOn(RemAdapter.prototype, 'createMultipleChoice').mockResolvedValue({
+      questionRemId: 'mcq-q-1',
+      title: 'Which is prime?',
+      optionRemIds: ['mcq-o-1', 'mcq-o-2'],
+      correctOptionId: 'mcq-o-1',
+      correctOptionText: '2',
+    });
+
+    window.dispatchEvent(
+      new CustomEvent(DEVTOOLS_EXECUTE_EVENT, {
+        detail: {
+          id: 'devtools-create-mcq',
+          action: 'create_multiple_choice',
+          payload: {
+            question: 'Which is prime?',
+            options: [{ text: '4' }, { text: '2', rationale: 'Smallest prime' }],
+            correctOption: '2',
+            parentRemId: 'parent-1',
+            explanation: '2 is the only even prime.',
+            frontCardHint: 'Think smallest prime',
+          },
+        },
+      })
+    );
+
+    await wait(10);
+
+    expect(mcqSpy).toHaveBeenCalledWith({
+      question: 'Which is prime?',
+      options: [{ text: '4' }, { text: '2', rationale: 'Smallest prime' }],
+      correctOption: '2',
+      parentRemId: 'parent-1',
+      explanation: '2 is the only even prime.',
+      frontCardHint: 'Think smallest prime',
+    });
+
+    const snapshot = runtime.getSnapshot();
+    expect(snapshot.stats.created).toBe(1);
+    expect(snapshot.history[0].action).toBe('create');
+    expect(snapshot.history[0].remIds).toEqual(['mcq-q-1']);
+
+    mcqSpy.mockRestore();
+  });
 });

@@ -7,7 +7,12 @@ import {
   type ReactRNPlugin,
   WindowEvents,
 } from '@remnote/plugin-sdk';
-import { RemAdapter, type RichTextToken, type SetPropertyValue } from '../api/rem-adapter';
+import {
+  RemAdapter,
+  type MultipleChoiceOptionInput,
+  type RichTextToken,
+  type SetPropertyValue,
+} from '../api/rem-adapter';
 import {
   type BridgeRequest,
   type CompanionInfo,
@@ -631,6 +636,21 @@ class BridgeRuntimeController implements BridgeRuntime {
         });
         this.stats = { ...this.stats, created: this.stats.created + 1 };
         this.addHistoryEntry('create', [`Created table: ${result.title}`], [result.tableRemId]);
+        this.emit();
+        return result;
+      }
+
+      case 'create_multiple_choice': {
+        const result = await this.adapter.createMultipleChoice({
+          question: payload.question as string,
+          options: payload.options as MultipleChoiceOptionInput[],
+          correctOption: payload.correctOption as number | string,
+          parentRemId: payload.parentRemId as string | undefined,
+          explanation: payload.explanation as string | undefined,
+          frontCardHint: payload.frontCardHint as string | undefined,
+        });
+        this.stats = { ...this.stats, created: this.stats.created + 1 };
+        this.addHistoryEntry('create', [`Created MCQ: ${result.title}`], [result.questionRemId]);
         this.emit();
         return result;
       }
