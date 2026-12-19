@@ -6106,4 +6106,58 @@ describe('RemAdapter', () => {
       }
     });
   });
+
+  describe('aliasDetails and createNote resolved title', () => {
+    it('exposes aliasDetails with aliasRemId only in readNote full view', async () => {
+      const rem = plugin.addTestRem('alias_details_note', 'Primary Name');
+      rem.setAliasesMock([['Alt Name']]);
+
+      const full = await adapter.readNote({
+        remId: 'alias_details_note',
+        view: 'full',
+        contentMode: 'none',
+      });
+      expect(full.aliases).toEqual(['Alt Name']);
+      expect(full.aliasDetails).toEqual([
+        { aliasRemId: 'alias_details_note_alias_0', text: 'Alt Name' },
+      ]);
+
+      const standard = await adapter.readNote({
+        remId: 'alias_details_note',
+        view: 'standard',
+        contentMode: 'none',
+      });
+      expect(standard.aliases).toEqual(['Alt Name']);
+      expect(standard.aliasDetails).toBeUndefined();
+
+      const compact = await adapter.readNote({
+        remId: 'alias_details_note',
+        view: 'compact',
+        contentMode: 'none',
+      });
+      expect(compact.aliases).toBeUndefined();
+      expect(compact.aliasDetails).toBeUndefined();
+    });
+
+    it('returns resolved primaryTitle in createNote titles[0] even when handle text stays stale', async () => {
+      plugin.addTestRem('ref_target_resolved', 'Mercury');
+      const originalCreateSingle = plugin.rem.createSingleRemWithMarkdown.getMockImplementation()!;
+      plugin.rem.createSingleRemWithMarkdown.mockImplementation(async (markdown, parentId) => {
+        const created = await originalCreateSingle(markdown, parentId);
+        if (created) {
+          // Simulate live RemNote SDK leaving placeholder text on the handle after setText().
+          created.setText = async () => undefined;
+        }
+        return created;
+      });
+      try {
+        const result = await adapter.createNote({
+          title: 'About [[id:ref_target_resolved]]',
+        });
+        expect(result.titles).toEqual(['About [[Mercury]]']);
+      } finally {
+        plugin.rem.createSingleRemWithMarkdown.mockImplementation(originalCreateSingle);
+      }
+    });
+  });
 });
