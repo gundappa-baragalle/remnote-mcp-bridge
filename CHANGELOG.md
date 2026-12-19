@@ -5,6 +5,25 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic
 Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.22.1] - 2026-12-20
+
+### Fixed
+
+- Read `AppliedTemplates` slot `Templates` via `getPowerupPropertyAsRichText` (extracting the `i: "q"` Rem reference)
+  instead of `getPowerupPropertyAsRem`, which throws on built-in powerups in current RemNote builds — fixing crashes in
+  both `set_rem_features` (`templateRemId`) and `read_note` (`view: "full"`) on templated Rems.
+- Normalize property types in `read_table` with `normalizePropertyTypeLabel` so `PropertyType.IMPLICIT_TEXT` (`0`) and
+  `undefined` report `"text"` instead of `"unknown"`.
+- Set `code: true` on `code` tokens in `update_note.richText`/`richTextBack` so rendered markdown preserves backticks.
+- Strip internal `_sourceIndex` from `search` and `search_by_tag` results (matching `list_children`).
+- Use `normalizedContent` instead of raw `content` when prepending journal timestamp/prefix to short (1–2 line) entries
+  so blank lines are stripped consistently.
+- Remove the portal view Rem alongside the tag Rem if `create_table` fails while creating columns.
+- Only cache non-empty results for built-in powerup ID lookups (`getExposedPowerupRemIds` and
+  `getBuiltInPowerupCodeByRemId`) so transient failures do not stick for the session.
+- Mention Multiple Choice in the custom-powerup error hint and add `aliasId?: string` to the `set_property` runtime
+  dispatch type cast.
+
 ## [0.22.0] - 2026-12-19
 
 ### Added

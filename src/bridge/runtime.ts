@@ -566,7 +566,7 @@ class BridgeRuntimeController implements BridgeRuntime {
           propertyRemId: payload.propertyRemId as string,
           value: payload.value as
             | { kind: 'text'; text: string }
-            | { kind: 'rem_reference'; remId: string }
+            | { kind: 'rem_reference'; remId: string; aliasId?: string }
             | { kind: 'clear' },
         });
         this.stats = { ...this.stats, updated: this.stats.updated + 1 };
