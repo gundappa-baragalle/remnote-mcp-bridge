@@ -2426,6 +2426,114 @@ describe('RemAdapter', () => {
       ).rejects.toThrow('removeAliases must be an array of strings');
     });
 
+    it('should set, replace, and clear card hints directly on classic and inline cards', async () => {
+      const classic = plugin.addTestRem('hint_direct_classic', 'Question');
+      classic.backText = ['Answer'];
+
+      const setResult = await adapter.updateNote({
+        remId: 'hint_direct_classic',
+        frontCardHint: 'Front clue',
+        backCardHint: 'Back clue',
+      });
+      expect(setResult).toEqual({
+        titles: ['Question'],
+        remIds: ['hint_direct_classic'],
+        frontCardHint: 'Front clue',
+        backCardHint: 'Back clue',
+      });
+      expect(classic.text).toEqual([
+        'Question',
+        { i: 'm', text: 'Back clue', 'card-hint-front': true },
+      ]);
+      expect(classic.backText).toEqual([
+        { i: 'm', text: 'Front clue', 'card-hint-back': true },
+        'Answer',
+      ]);
+      const classicFull = await adapter.readNote({
+        remId: 'hint_direct_classic',
+        view: 'full',
+        contentMode: 'none',
+      });
+      expect(classicFull).toMatchObject({
+        title: 'Question',
+        headline: 'Question >> Answer',
+        frontCardHint: 'Front clue',
+        backCardHint: 'Back clue',
+      });
+
+      const replaced = await adapter.updateNote({
+        remId: 'hint_direct_classic',
+        frontCardHint: 'New clue',
+      });
+      expect(replaced).toMatchObject({
+        frontCardHint: 'New clue',
+        backCardHint: 'Back clue',
+      });
+      expect(classic.backText).toEqual([
+        { i: 'm', text: 'New clue', 'card-hint-back': true },
+        'Answer',
+      ]);
+
+      const cleared = await adapter.updateNote({
+        remId: 'hint_direct_classic',
+        frontCardHint: null,
+        backCardHint: '',
+      });
+      expect(cleared).toMatchObject({ frontCardHint: null, backCardHint: null });
+      expect(classic.text).toEqual(['Question']);
+      expect(classic.backText).toEqual(['Answer']);
+
+      const inline = plugin.addTestRem('hint_direct_inline', '');
+      inline.text = ['Question', { i: 's' }, 'Answer'];
+      const inlineResult = await adapter.updateNote({
+        remId: 'hint_direct_inline',
+        frontCardHint: 'Inline clue',
+      });
+      expect(inlineResult.frontCardHint).toBe('Inline clue');
+      expect(inline.text).toEqual([
+        'Question',
+        { i: 's' },
+        { i: 'm', text: 'Inline clue', 'card-hint-back': true },
+        'Answer',
+      ]);
+      const inlineClear = await adapter.updateNote({
+        remId: 'hint_direct_inline',
+        frontCardHint: null,
+      });
+      expect(inlineClear.frontCardHint).toBeNull();
+      expect(inline.text).toEqual(['Question', { i: 's' }, 'Answer']);
+    });
+
+    it('should combine hint edits with rich text and highlight updates, and reject invalid hint types', async () => {
+      const rem = plugin.addTestRem('hint_direct_combined', 'Old question');
+      rem.backText = ['Old answer'];
+
+      const result = await adapter.updateNote({
+        remId: 'hint_direct_combined',
+        title: 'New question',
+        frontCardHint: 'Look closely',
+        highlight: 3,
+      });
+
+      expect(result).toMatchObject({
+        titles: ['New question'],
+        frontCardHint: 'Look closely',
+        backCardHint: null,
+      });
+      expect(rem.text).toEqual([{ i: 'm', text: 'New question', h: 3 }]);
+      expect(rem.backText).toEqual([
+        { i: 'm', text: 'Look closely', 'card-hint-back': true, h: 3 },
+        { i: 'm', text: 'Old answer', h: 3 },
+      ]);
+
+      await expect(
+        adapter.updateNote({
+          remId: 'hint_direct_combined',
+          frontCardHint: 42,
+        } as unknown as Parameters<typeof adapter.updateNote>[0])
+      ).rejects.toThrow('frontCardHint must be a string or null');
+    });
+
     it('should throw error for non-existent note', async () => {
       await expect(
         adapter.updateNote({
@@ -3527,6 +3635,51 @@ describe('RemAdapter', () => {
     });
   });
 
+  describe('getPropertyValues', () => {
+    it('should read property values for multiple Rems in order and validate inputs', async () => {
+      const property = plugin.addTestRem('property_values_prop', 'Score');
+      property.setIsPropertyMock(true);
+      property.setPropertyTypeMock('number');
+      const rowA = plugin.addTestRem('property_values_row_a', 'Row A');
+      plugin.addTestRem('property_values_row_b', 'Row B');
+      rowA.setTagPropertyValueMock('property_values_prop', ['42']);
+      const plain = plugin.addTestRem('property_values_plain', 'Plain');
+
+      const result = await adapter.getPropertyValues({
+        remIds: ['property_values_row_a', 'property_values_row_b'],
+        propertyRemId: 'property_values_prop',
+      });
+      expect(result).toEqual({
+        propertyRemId: 'property_values_prop',
+        propertyTitle: 'Score',
+        propertyType: 'number',
+        values: [
+          { remId: 'property_values_row_a', value: '42' },
+          { remId: 'property_values_row_b', value: '' },
+        ],
+      });
+
+      await expect(
+        adapter.getPropertyValues({ remIds: [], propertyRemId: 'property_values_prop' })
+      ).rejects.toThrow('remIds must be a non-empty array of Rem IDs');
+      await expect(
+        adapter.getPropertyValues({ remIds: ['property_values_row_a'], propertyRemId: 'missing' })
+      ).rejects.toThrow('Property not found: missing');
+      await expect(
+        adapter.getPropertyValues({
+          remIds: ['property_values_row_a'],
+          propertyRemId: plain._id,
+        })
+      ).rejects.toThrow(`Rem is not a property: ${plain._id}`);
+      await expect(
+        adapter.getPropertyValues({
+          remIds: ['missing_row'],
+          propertyRemId: 'property_values_prop',
+        })
+      ).rejects.toThrow('Note not found: missing_row');
+    });
+  });
+
   describe('setProperty', () => {
     function addTagWithProperty(tagId = 'property_tag_id', propertyId = 'property_id') {
       const tagRem = plugin.addTestRem(tagId, 'Property Tag');
@@ -3850,6 +4003,66 @@ describe('RemAdapter', () => {
           parentRemId: 'missing_table_parent',
         })
       ).rejects.toThrow('Parent note not found: missing_table_parent');
+    });
+
+    it('should normalize column type aliases, reject unsupported types, and explain unsupported SDK types', async () => {
+      const result = await adapter.createTable({
+        title: 'Typed',
+        columns: [
+          { name: 'Select', type: 'single-select' },
+          { name: 'Count', type: 'Number' },
+        ],
+      });
+      expect(result.columns[0]).toMatchObject({
+        requestedType: 'single_select',
+        actualType: 'text',
+        typeApplied: false,
+      });
+      expect(result.columns[0].typeNote).toContain('does not expose a property-type setter');
+      expect(result.columns[1]).toMatchObject({
+        requestedType: 'number',
+        actualType: 'text',
+        typeApplied: false,
+      });
+      expect(result.columns[1].typeNote).toContain('does not expose a property-type setter');
+
+      const remsBefore = plugin.rem.createRem.mock.calls.length;
+      await expect(
+        adapter.createTable({ title: 'Bad', columns: [{ name: 'X', type: 'currency' }] })
+      ).rejects.toThrow('Unsupported column type: currency');
+      expect(plugin.rem.createRem.mock.calls.length).toBe(remsBefore);
+
+      const originalCreateRem = plugin.rem.createRem.getMockImplementation()!;
+      plugin.rem.createRem.mockImplementation(async () => {
+        const rem = await originalCreateRem();
+        (rem as unknown as Record<string, unknown>).setPropertyType = async (type: string) => {
+          rem.setPropertyTypeMock(type);
+        };
+        return rem;
+      });
+      try {
+        const typed = await adapter.createTable({
+          title: 'Set via SDK',
+          columns: [
+            { name: 'Status', type: 'text' },
+            { name: 'Score', type: 'number' },
+          ],
+        });
+        expect(typed.columns[0]).toMatchObject({
+          requestedType: 'text',
+          actualType: 'text',
+          typeApplied: true,
+        });
+        expect(typed.columns[0].typeNote).toBeUndefined();
+        expect(typed.columns[1]).toMatchObject({
+          requestedType: 'number',
+          actualType: 'number',
+          typeApplied: true,
+        });
+        expect(typed.columns[1].typeNote).toBeUndefined();
+      } finally {
+        plugin.rem.createRem.mockImplementation(originalCreateRem);
+      }
     });
 
     it('should reject createTable when writes are disabled', async () => {

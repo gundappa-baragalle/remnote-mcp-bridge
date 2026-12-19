@@ -232,12 +232,13 @@ the CLI maps them to commands:
 | `search`           | Search the knowledge base with query, filters, and tag ID/name metadata     |
 | `search_by_tag`    | Search by exact tag Rem ID with ancestor context and content controls       |
 | `read_note`        | Read a note's metadata, tags, and content in markdown or structured form    |
-| `update_note`      | Update title/aliases/highlight, compose front/back rich-text tokens, or merge another Rem |
-| `create_table`     | Create an Advanced Table (tag, table Rem, property columns)                  |
+| `update_note`      | Update title/aliases/highlight, compose front/back rich-text tokens, edit card hints (frontCardHint/backCardHint), or merge another Rem |
+| `create_table`     | Create an Advanced Table (tag, table Rem, property columns; applies column types when the SDK exposes a setter) |
 | `create_table_row` | Create a row Rem tagged with a table plus initial property values            |
 | `manage_portal`    | Create a portal, add/remove Rems, or read included Rems without reparenting  |
 | `create_link_rem`  | Create an http(s) external link Rem with optional Title powerup text          |
 | `query_cards`      | Read-only flashcard inspection: cards, history, study states, marks, paging  |
+| `get_property_values` | Read a tag property value for a list of Rems (read-only; used by plan reorder property sort) |
 | `set_rich_text`    | Replace a non-card Rem's text with validated raw rich-text elements          |
 | `set_image_size`   | Set image display size on a field or widths for descendant images            |
 | `set_font_size`    | Set or clear a Rem's heading size (H1/H2/H3)                                 |

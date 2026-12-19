@@ -352,6 +352,16 @@ describe('Bridge runtime', () => {
       values: { [table.columns[0].propertyId]: { kind: 'text', text: 'Active' } },
     });
     expect(rowResult.ok).toBe(true);
+    const propertyValuesResult = await run('p1-property-values', 'get_property_values', {
+      remIds: [(rowResult.result as { remId: string }).remId],
+      propertyRemId: table.columns[0].propertyId,
+    });
+    expect(propertyValuesResult.ok).toBe(true);
+    expect(propertyValuesResult.result).toMatchObject({
+      propertyRemId: table.columns[0].propertyId,
+      propertyTitle: 'Status',
+      values: [{ value: 'Active' }],
+    });
 
     const portalResult = await run('p1-portal', 'manage_portal', {
       operation: 'create',
@@ -380,6 +390,23 @@ describe('Bridge runtime', () => {
       'See ',
       expect.objectContaining({ i: 'q', _id: 'p1_runtime_target' }),
     ]);
+    const hintResult = await run('p1-hints', 'update_note', {
+      remId: rem._id,
+      frontCardHint: 'Runtime hint',
+    });
+    expect(hintResult.ok).toBe(true);
+    expect(hintResult.result).toMatchObject({ frontCardHint: 'Runtime hint' });
+    expect(rem.text).toEqual([
+      expect.objectContaining({ i: 'm', text: 'Runtime hint', 'card-hint-back': true }),
+      'See ',
+      expect.objectContaining({ i: 'q', _id: 'p1_runtime_target' }),
+    ]);
+    const clearHintResult = await run('p1-hints-clear', 'update_note', {
+      remId: rem._id,
+      frontCardHint: null,
+    });
+    expect(clearHintResult.ok).toBe(true);
+    expect(clearHintResult.result).toMatchObject({ frontCardHint: null });
     const richResult = await run('p1-rich', 'set_rich_text', {
       remId: rem._id,
       richText: ['plain ', { i: 'm', text: 'bold', b: true }],

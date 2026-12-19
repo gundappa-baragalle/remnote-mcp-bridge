@@ -19,7 +19,8 @@ Purpose: give developers and AI agents a concise, reliable concept map of RemNot
 - `remnote_list_children`: direct-child hierarchy traversal without rendering a whole subtree.
 - `remnote_create_note`: should preserve Rem hierarchy and text semantics; tag assignment uses exact tag Rem IDs and
   aliases target only an explicit title/root Rem.
-- `remnote_update_note`: metadata-only update action for safe title and additive/removal alias changes.
+- `remnote_update_note`: safe update action for title/alias/highlight edits, typed front/back rich-text composition,
+  card-hint editing (`frontCardHint`/`backCardHint`), and merging another Rem.
 - `remnote_set_document_status`: dry-run-first document status update that preserves concept/card status.
 - `remnote_move_note`: safe reparenting that preserves the moved Rem ID and subtree; use dry-run before mutation.
 - `remnote_insert_children`: ordered child creation action; use this for tag description nodes and other hierarchy

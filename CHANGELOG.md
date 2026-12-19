@@ -5,6 +5,25 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic
 Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.21.0] - 2026-12-19
+
+### Added
+
+- Add direct card-hint editing to `update_note` via `frontCardHint` and `backCardHint` (non-empty string
+  sets, `null`/empty clears; classic backText, inline `>>` card answers, and text fallback are handled). When
+  either hint field is supplied, the result echoes the current `frontCardHint`/`backCardHint` (`null` when
+  absent); hint edits compose with title/richText/richTextBack/highlight updates in one transaction.
+- Add read-only `get_property_values` action returning a property's title, type, and values for a batch of Rems
+  (`remIds`, `propertyRemId`); used by the server plan journal to sort siblings by property.
+- Validate and normalize requested `create_table` column types (aliases like `single-select`/`number`), reject
+  unsupported type names before creating anything, and apply types when the SDK exposes a `setPropertyType`
+  or `setFieldType` setter with readback verification. On SDK 0.0.46 (which exposes only `getPropertyType`),
+  non-text columns report `typeApplied: false` with a `typeNote` pointing to RemNote's table UI.
+
+### Changed
+
+- `update_note` no-op validation message now mentions `frontCardHint` and `backCardHint`.
+
 ## [0.20.0] - 2026-12-19
 
 ### Added
