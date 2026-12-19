@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic
 Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.22.2] - 2026-12-20
+
+### Fixed
+
+- `set_property` clear values now send an empty rich-text array instead of `undefined` (live SDK hangs inside
+  `setSlotValue` on `undefined` and wedges the FIFO action queue).
+- `update_note` highlight values are validated as numeric palette IDs (non-negative integers; numeric strings are
+  converted to numbers). Color names such as `"Yellow"` are rejected before any write — storing them hangs the
+  live plugin host.
+
 ## [0.22.1] - 2026-12-20
 
 ### Fixed

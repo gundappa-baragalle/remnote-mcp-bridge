@@ -2396,6 +2396,25 @@ describe('RemAdapter', () => {
       expect(rem.backText).toEqual([{ i: 'm', text: 'Back detail', h: 3 }]);
     });
 
+    it('should reject non-numeric highlight values before writing', async () => {
+      const rem = plugin.addTestRem('highlight_invalid_test', 'Plain Title');
+
+      await expect(
+        adapter.updateNote({ remId: 'highlight_invalid_test', highlight: 'Yellow' })
+      ).rejects.toThrow('color names are not supported');
+      await expect(
+        adapter.updateNote({ remId: 'highlight_invalid_test', highlight: 3.5 })
+      ).rejects.toThrow('numeric palette ID');
+      await expect(
+        adapter.updateNote({ remId: 'highlight_invalid_test', highlight: -1 })
+      ).rejects.toThrow('numeric palette ID');
+      expect(rem.text).toEqual(['Plain Title']);
+
+      // Numeric strings are accepted and stored as numbers.
+      await adapter.updateNote({ remId: 'highlight_invalid_test', highlight: '3' });
+      expect(rem.text).toEqual([{ i: 'm', text: 'Plain Title', h: 3 }]);
+    });
+
     it('should remove highlight when highlight is null', async () => {
       const rem = plugin.addTestRem('alias_highlight_clear', 'Plain Title');
       rem.text = [{ i: 'm', text: 'Plain Title', h: 3 }];
@@ -3926,6 +3945,7 @@ describe('RemAdapter', () => {
       );
       await propertyRem.setParent(tagRem as never);
       note.setTagPropertyValueMock('clear_property_id', ['Existing']);
+      const setSpy = vi.spyOn(note, 'setTagPropertyValue');
 
       const result = await adapter.setProperty({
         remId: 'clear_property_note_id',
@@ -3935,6 +3955,8 @@ describe('RemAdapter', () => {
       });
 
       expect(result.valueKind).toBe('clear');
+      // Live SDK hangs on undefined; clear must send an empty array.
+      expect(setSpy).toHaveBeenCalledWith('clear_property_id', []);
       expect(await note.getTagPropertyValue('clear_property_id')).toEqual([]);
     });
 
