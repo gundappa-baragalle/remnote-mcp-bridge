@@ -3434,6 +3434,29 @@ export class RemAdapter {
     return propertyRem;
   }
 
+  private parseHighlightPaletteId(
+    value: string | number | null | undefined
+  ): number | null | undefined {
+    if (value === undefined || value === null) return value;
+    if (typeof value === 'number') {
+      if (!Number.isInteger(value) || value < 0) {
+        throw new Error(
+          'highlight must be a numeric palette ID (non-negative integer, e.g. 3) or null'
+        );
+      }
+      return value;
+    }
+    const trimmed = value.trim();
+    if (!/^\d+$/.test(trimmed)) {
+      // Live SDK hangs when a color-name string (e.g. "Yellow") is stored
+      // in the highlight field; reject names before any write.
+      throw new Error(
+        'highlight must be a numeric palette ID (e.g. 3) or null; color names are not supported'
+      );
+    }
+    return Number(trimmed);
+  }
+
   private withHighlight(
     richText: RichTextInterface,
     highlight: string | number | null
@@ -3512,7 +3535,9 @@ export class RemAdapter {
       }
 
       case 'clear':
-        return { kind: 'clear', richText: undefined };
+        // Pass an empty rich-text array, not undefined: live SDK 0.0.46
+        // hangs inside setSlotValue when the value is undefined.
+        return { kind: 'clear', richText: [] as RichTextInterface };
 
       default:
         throw new Error('value.kind must be one of text, rem_reference, clear');
@@ -4528,6 +4553,7 @@ export class RemAdapter {
         : this.requireString(params.mergeFromRemId, 'mergeFromRemId');
     const frontCardHint = this.parseOptionalCardHint(params.frontCardHint, 'frontCardHint');
     const backCardHint = this.parseOptionalCardHint(params.backCardHint, 'backCardHint');
+    const highlight = this.parseHighlightPaletteId(params.highlight);
 
     if (title !== undefined && params.richText !== undefined) {
       throw new Error('richText and title cannot be used together');
@@ -4611,14 +4637,14 @@ export class RemAdapter {
         }
       }
     }
-    if (params.highlight !== undefined) {
+    if (highlight !== undefined) {
       const frontForHighlight = nextText ?? rem.text;
       if (frontForHighlight) {
-        nextText = this.withHighlight(frontForHighlight, params.highlight);
+        nextText = this.withHighlight(frontForHighlight, highlight);
       }
       const backForHighlight = nextBackText ?? (clearBackText ? undefined : rem.backText);
       if (backForHighlight) {
-        nextBackText = this.withHighlight(backForHighlight, params.highlight);
+        nextBackText = this.withHighlight(backForHighlight, highlight);
         clearBackText = false;
       }
     }
