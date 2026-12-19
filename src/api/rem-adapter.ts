@@ -440,6 +440,7 @@ export interface CreateMultipleChoiceParams {
   correctOption: number | string;
   parentRemId?: string;
   explanation?: string;
+  frontCardHint?: string;
 }
 
 export interface CreateMultipleChoiceResult {
@@ -448,6 +449,7 @@ export interface CreateMultipleChoiceResult {
   optionRemIds: string[];
   correctOptionId: string;
   correctOptionText: string;
+  frontCardHint?: string;
 }
 
 export interface CreateTableResult {
@@ -5470,10 +5472,10 @@ export class RemAdapter {
    * `setRemFeatures` for all powerup/card-item writes, and removes every Rem
    * created so far if any step fails.
    *
-   * Card hints (`frontCardHint`/`backCardHint`) are intentionally omitted:
-   * live probing showed MC cards store only a `forward` card with empty
-   * `backText`, so `frontCardHint` falls back to `rem.text` and `query_cards`
-   * does not expose hints — practice-UI rendering could not be verified.
+   * Optional `frontCardHint` writes `card-hint-back` onto `questionRem.text`
+   * (verified in live RemNote practice UI: renders as a lightbulb hint pill
+   * on both front and answered views). `backCardHint` is intentionally omitted
+   * because native MC cards are forward-only and never render `card-hint-front`.
    */
   async createMultipleChoice(
     params: CreateMultipleChoiceParams
@@ -5482,7 +5484,15 @@ export class RemAdapter {
       throw new Error('Write operations are disabled in Automation Bridge settings');
     }
 
-    const question = this.requireNonEmptyString(params.question, 'question');
+    const requireTrimmed = (value: unknown, fieldName: string): string => {
+      const trimmed = this.requireNonEmptyString(value, fieldName).trim();
+      if (!trimmed) {
+        throw new Error(`${fieldName} must be a non-empty string`);
+      }
+      return trimmed;
+    };
+
+    const question = requireTrimmed(params.question, 'question');
     if (!Array.isArray(params.options) || params.options.length < 2) {
       throw new Error('options must contain at least 2 entries');
     }
@@ -5494,7 +5504,7 @@ export class RemAdapter {
       if (!option || typeof option !== 'object' || Array.isArray(option)) {
         throw new Error(`options[${i}] must be an object with a non-empty text string`);
       }
-      const text = this.requireNonEmptyString(option.text, `options[${i}].text`).trim();
+      const text = requireTrimmed(option.text, `options[${i}].text`);
       const existingIndex = seenOptionTexts.get(text);
       if (existingIndex !== undefined) {
         throw new Error(
@@ -5505,7 +5515,7 @@ export class RemAdapter {
 
       let rationale: string | undefined;
       if (option.rationale !== undefined) {
-        rationale = this.requireNonEmptyString(option.rationale, `options[${i}].rationale`).trim();
+        rationale = requireTrimmed(option.rationale, `options[${i}].rationale`);
       }
       validatedOptions.push({ text, ...(rationale !== undefined ? { rationale } : {}) });
     }
@@ -5523,7 +5533,7 @@ export class RemAdapter {
       }
       correctIndex = params.correctOption;
     } else if (typeof params.correctOption === 'string') {
-      const target = this.requireNonEmptyString(params.correctOption, 'correctOption').trim();
+      const target = requireTrimmed(params.correctOption, 'correctOption');
       const matches: number[] = [];
       for (let i = 0; i < validatedOptions.length; i += 1) {
         if (validatedOptions[i].text === target) {
@@ -5543,7 +5553,12 @@ export class RemAdapter {
     const explanation =
       params.explanation === undefined
         ? undefined
-        : this.requireNonEmptyString(params.explanation, 'explanation').trim();
+        : requireTrimmed(params.explanation, 'explanation');
+
+    const frontCardHint =
+      params.frontCardHint === undefined
+        ? undefined
+        : requireTrimmed(params.frontCardHint, 'frontCardHint');
 
     const parent = params.parentRemId
       ? await this.plugin.rem.findOne(this.requireNonEmptyString(params.parentRemId, 'parentRemId'))
@@ -5563,7 +5578,11 @@ export class RemAdapter {
       const questionRem = await this.plugin.rem.createRem();
       if (!questionRem) throw new Error('Failed to create multiple-choice question Rem');
       createdRems.push(questionRem);
-      const questionRichText = await this.parseMarkdownWithIdReferenceTokens(question);
+      const parsedQuestionRichText = await this.parseMarkdownWithIdReferenceTokens(question);
+      const questionRichText =
+        frontCardHint === undefined
+          ? parsedQuestionRichText
+          : this.applyCardHintEdit(parsedQuestionRichText, 'card-hint-back', frontCardHint);
       await questionRem.setText(questionRichText);
       if (parent) {
         await questionRem.setParent(parent);
@@ -5615,6 +5634,7 @@ export class RemAdapter {
         optionRemIds,
         correctOptionId: optionRemIds[0],
         correctOptionText: reorderedOptions[0].text,
+        ...(frontCardHint !== undefined ? { frontCardHint } : {}),
       };
     } catch (error) {
       for (const created of [...createdRems].reverse()) {

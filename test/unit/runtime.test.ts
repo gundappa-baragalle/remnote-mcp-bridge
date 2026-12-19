@@ -877,6 +877,7 @@ describe('Bridge runtime', () => {
             correctOption: '2',
             parentRemId: 'parent-1',
             explanation: '2 is the only even prime.',
+            frontCardHint: 'Think smallest prime',
           },
         },
       })
@@ -890,6 +891,7 @@ describe('Bridge runtime', () => {
       correctOption: '2',
       parentRemId: 'parent-1',
       explanation: '2 is the only even prime.',
+      frontCardHint: 'Think smallest prime',
     });
 
     const snapshot = runtime.getSnapshot();

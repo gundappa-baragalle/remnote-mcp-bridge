@@ -14,8 +14,9 @@ Versioning](https://semver.org/spec/v2.0.0.html).
   optional `parentRemId` before creating any Rem; reorders options so the correct option is index `0` (SDK 0.0.46 has
   no correct-answer setter and RemNote treats the first option as correct by default); reuses `setRemFeatures` for
   `multipleChoice`, `isCardItem`, and `isExtraCardDetail` (option rationales + question explanation); and removes every
-  created Rem on mid-creation failure. Card hints (`frontCardHint`/`backCardHint`) are intentionally scoped out because
-  live MC Rems are forward-only with empty `backText` and `query_cards` does not expose hints.
+  created Rem on mid-creation failure. Optional `frontCardHint` writes `card-hint-back` onto the question text
+  (verified live in RemNote's MC study UI as a lightbulb hint pill); `backCardHint` is intentionally excluded because
+  native MC cards are forward-only and never render `card-hint-front`.
 
 ## [0.22.2] - 2026-12-20
 

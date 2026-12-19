@@ -647,6 +647,7 @@ class BridgeRuntimeController implements BridgeRuntime {
           correctOption: payload.correctOption as number | string,
           parentRemId: payload.parentRemId as string | undefined,
           explanation: payload.explanation as string | undefined,
+          frontCardHint: payload.frontCardHint as string | undefined,
         });
         this.stats = { ...this.stats, created: this.stats.created + 1 };
         this.addHistoryEntry('create', [`Created MCQ: ${result.title}`], [result.questionRemId]);

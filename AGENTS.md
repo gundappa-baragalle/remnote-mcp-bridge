@@ -44,7 +44,7 @@ discontinued; maintained CLI code lives in `remnote-mcp-server/src/remnote-cli/`
   normalized and applied when the SDK exposes a property-type setter, otherwise `typeApplied=false` + `typeNote`)
 - `create_multiple_choice` (atomic native MCQ creation: validates before creating, places the correct option first,
   reuses `set_rem_features` for `mc`/card items/Extra Card Detail rationales and explanation, rolls back on failure;
-  hints intentionally scoped out)
+  `frontCardHint` supported, `backCardHint` intentionally excluded)
 - `get_property_values` (read-only batch tag property lookup for a property Rem ID; used by plan reorder sorting)
 - `manage_portal` (create/add/remove/read without reparenting; read works without writes)
 - `create_link_rem` (http(s) external link Rem with optional Title powerup text)

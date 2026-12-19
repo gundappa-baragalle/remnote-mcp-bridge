@@ -5876,17 +5876,25 @@ describe('RemAdapter', () => {
         correctOption: 2,
         parentRemId: parent._id,
         explanation: 'Order from Sun: Mercury, Venus, Earth, Mars.',
+        frontCardHint: 'Think rocky inner planets',
       });
 
       expect(result.correctOptionText).toBe('Earth');
       expect(result.correctOptionId).toBe(result.optionRemIds[0]);
       expect(result.optionRemIds).toHaveLength(3);
+      expect(result.frontCardHint).toBe('Think rocky inner planets');
+      expect(result.title).not.toContain('Think rocky inner planets');
       expect(result.title).toContain(refTarget._id === 'mcq_ref_target' ? 'Mercury' : '');
 
       const questionRem = await plugin.rem.findOne(result.questionRemId);
       expect(questionRem).toBeDefined();
       expect(await questionRem?.getParentRem()).toBe(parent);
       expect(await questionRem?.hasPowerup(BuiltInPowerupCodes.MultipleChoice)).toBe(true);
+      expect(questionRem?.text[0]).toEqual({
+        i: 'm',
+        text: 'Think rocky inner planets',
+        'card-hint-back': true,
+      });
 
       const children = await questionRem!.getChildrenRem();
       expect(children).toHaveLength(4);
@@ -5990,6 +5998,15 @@ describe('RemAdapter', () => {
           parentRemId: 'does_not_exist',
         })
       ).rejects.toThrow('Parent note not found');
+
+      await expect(
+        adapter.createMultipleChoice({
+          question: 'Blank hint?',
+          options: [{ text: 'A' }, { text: 'B' }],
+          correctOption: 0,
+          frontCardHint: '   ',
+        })
+      ).rejects.toThrow('frontCardHint');
 
       expect(createSpy).not.toHaveBeenCalled();
       createSpy.mockRestore();
