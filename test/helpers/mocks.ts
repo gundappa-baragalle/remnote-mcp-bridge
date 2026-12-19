@@ -277,6 +277,16 @@ export class MockRem {
     this._isCardItem = val;
   }
 
+  private _multipleChoiceCorrectAnswer = false;
+
+  async setIsMultipleChoiceCorrectAnswerCardItem(val: boolean): Promise<void> {
+    this._multipleChoiceCorrectAnswer = val;
+  }
+
+  getMultipleChoiceCorrectAnswerMock(): boolean {
+    return this._multipleChoiceCorrectAnswer;
+  }
+
   /** Configure card data returned by getCards() (raw card-like objects). */
   setCardsMock(cards: unknown[]): void {
     this._cards = cards;

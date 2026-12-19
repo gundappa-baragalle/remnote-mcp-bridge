@@ -38,7 +38,8 @@ discontinued; maintained CLI code lives in `remnote-mcp-server/src/remnote-cli/`
 - `update_note` (title/aliases/highlight, typed `richText`/`richTextBack` tokens, `mergeFromRemId`, direct
   `frontCardHint`/`backCardHint` set/clear with current hint readback)
 - `set_document_status`
-- `set_rem_features` (Extra Card Detail/Todo/Code powerups, quote/list-item flags, applied template)
+- `set_rem_features` (Extra Card Detail/Todo/Code/Multiple Choice powerups, quote/list-item flags, applied template,
+  card-item marking for MCQ options, honest `multipleChoiceCorrectNote` when the SDK lacks a correct-answer setter)
 - `create_table`, `create_table_row` (Advanced Table + tagged rows with validated property values; column types are
   normalized and applied when the SDK exposes a property-type setter, otherwise `typeApplied=false` + `typeNote`)
 - `get_property_values` (read-only batch tag property lookup for a property Rem ID; used by plan reorder sorting)

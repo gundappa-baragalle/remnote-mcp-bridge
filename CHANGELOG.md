@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic
 Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.22.0] - 2026-12-19
+
+### Added
+
+- Expose the Multiple Choice built-in powerup (`mc`) in `get_status` `powerupRemIds` so agents can route it through
+  `update_tags` by exact Rem ID.
+- Extend `set_rem_features` with native multiple-choice support: `multipleChoice` applies/removes the `mc` powerup on
+  a question Rem (its direct children are the options), and `isCardItem` marks/unmarks option Rems as card items.
+  Full-view `features` readback now includes `multipleChoice` and `isCardItem`.
+- Add `multipleChoiceCorrectAnswer` to `set_rem_features`: calls `setIsMultipleChoiceCorrectAnswerCardItem` when a
+  future SDK exposes it; on SDK 0.0.46 (no setter) the call succeeds and returns `multipleChoiceCorrectNote`
+  explaining that RemNote treats the first option (index 0) as correct by default (options shuffle in practice), so
+  placing the correct option first — or marking it via RemNote's option menu — makes it correct.
+
 ## [0.21.0] - 2026-12-19
 
 ### Added

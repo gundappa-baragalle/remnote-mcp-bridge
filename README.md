@@ -247,7 +247,7 @@ the CLI maps them to commands:
 | `replace_children` | Replace direct content children while preserving parent metadata             |
 | `update_tags`      | Add or remove tags by exact tag Rem ID                                      |
 | `delete_note`      | Permanently delete a Rem and descendants; dry-run by default with title/descendant-count confirmation |
-| `set_rem_features` | Set Extra Card Detail/Todo/Code powerups, quote/list-item flags, applied template |
+| `set_rem_features` | Set Extra Card Detail/Todo/Code/Multiple Choice powerups, quote/list-item flags, applied template, card-item (MCQ option) marking |
 | `append_journal`   | Add markdown content to today's daily document with optional tag Rem IDs    |
 | `read_table`       | Read Advanced Table columns, rows, and typed property metadata              |
 | `get_status`       | Check connection status                                                     |
