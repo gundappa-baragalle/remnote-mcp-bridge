@@ -116,6 +116,9 @@ class BridgeRuntimeController implements BridgeRuntime {
   private history: HistoryEntry[] = [];
   private historyIdCounter = 0;
   private actionQueue: Promise<void> = Promise.resolve();
+  private queuedActionCount = 0;
+  private inFlightAction: string | null = null;
+  private inFlightStartedAt: number | null = null;
   private lastConnectedAt?: number;
   private lastAutoNudgeAt?: number;
   private lastSuppressedAutoNudgeAt?: number;
@@ -331,7 +334,18 @@ class BridgeRuntimeController implements BridgeRuntime {
     if (request.action === 'get_status') {
       return await this.dispatchRequest(request);
     }
-    const run = this.actionQueue.then(() => this.dispatchRequest(request));
+    this.queuedActionCount += 1;
+    const run = this.actionQueue.then(async () => {
+      this.inFlightAction = request.action;
+      this.inFlightStartedAt = Date.now();
+      try {
+        return await this.dispatchRequest(request);
+      } finally {
+        this.inFlightAction = null;
+        this.inFlightStartedAt = null;
+        this.queuedActionCount = Math.max(0, this.queuedActionCount - 1);
+      }
+    });
     this.actionQueue = run.then(
       () => undefined,
       () => undefined
@@ -414,6 +428,21 @@ class BridgeRuntimeController implements BridgeRuntime {
         this.stats = { ...this.stats, searches: this.stats.searches + 1 };
         this.addHistoryEntry('search', [`Search by tag Rem ID: "${payload.tagRemId}"`]);
         this.emit();
+        return result;
+      }
+
+      case 'get_daily_doc': {
+        const result = await this.adapter.getDailyDoc({
+          date: payload.date as string | undefined,
+          includeMediaMetadata: payload.includeMediaMetadata as boolean | undefined,
+          depth: payload.depth as number | undefined,
+          contentMode: payload.contentMode as 'none' | 'markdown' | 'structured' | undefined,
+          childLimit: payload.childLimit as number | undefined,
+          maxContentLength: payload.maxContentLength as number | undefined,
+          ancestorDepth: payload.ancestorDepth as number | undefined,
+          view: payload.view as 'compact' | 'standard' | 'full' | undefined,
+        });
+        this.addHistoryEntry('read', [result.title || result.date], [result.remId]);
         return result;
       }
 
@@ -646,6 +675,7 @@ class BridgeRuntimeController implements BridgeRuntime {
           options: payload.options as MultipleChoiceOptionInput[],
           correctOption: payload.correctOption as number | string,
           parentRemId: payload.parentRemId as string | undefined,
+          tagRemIds: payload.tagRemIds as string[] | undefined,
           explanation: payload.explanation as string | undefined,
           frontCardHint: payload.frontCardHint as string | undefined,
         });
@@ -773,8 +803,21 @@ class BridgeRuntimeController implements BridgeRuntime {
         return result;
       }
 
-      case 'get_status':
-        return await this.adapter.getStatus();
+      case 'get_status': {
+        const status = await this.adapter.getStatus();
+        const inFlightAction = this.inFlightAction;
+        const inFlightStartedAt = this.inFlightStartedAt;
+        return {
+          ...status,
+          queueDepth: this.queuedActionCount,
+          ...(inFlightAction !== null && inFlightStartedAt !== null
+            ? {
+                inFlightAction,
+                inFlightMs: Math.max(0, Date.now() - inFlightStartedAt),
+              }
+            : {}),
+        };
+      }
 
       default:
         throw new Error(`Unknown action: ${request.action}`);

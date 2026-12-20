@@ -6231,4 +6231,162 @@ describe('RemAdapter', () => {
       expect(tableResult.rows[0].values.alias_fallback_prop).toBe('[[Evening Star]]');
     });
   });
+
+  describe('getDailyDoc', () => {
+    it('uses getTodaysDoc when date is omitted and falls back to getDailyDoc when absent', async () => {
+      const todayDoc = plugin.addTestRem('today_doc_1', 'December 21st, 2026');
+      const todayChild = plugin.addTestRem('today_child_1', 'Morning note');
+      await todayChild.setParent(todayDoc);
+      const getTodaysDoc = vi.fn(async () => todayDoc);
+      (
+        plugin.date as unknown as { getTodaysDoc?: () => Promise<MockRem | undefined> }
+      ).getTodaysDoc = getTodaysDoc;
+
+      try {
+        const result = await adapter.getDailyDoc({
+          view: 'full',
+          contentMode: 'markdown',
+          depth: 1,
+        });
+        expect(getTodaysDoc).toHaveBeenCalledTimes(1);
+        expect(plugin.date.getDailyDoc).not.toHaveBeenCalled();
+        expect(result.remId).toBe('today_doc_1');
+        expect(result.date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+        expect(result.content).toContain('Morning note');
+      } finally {
+        delete (plugin.date as unknown as { getTodaysDoc?: () => Promise<MockRem | undefined> })
+          .getTodaysDoc;
+      }
+
+      const fallback = await adapter.getDailyDoc({ contentMode: 'none', view: 'compact' });
+      expect(plugin.date.getDailyDoc).toHaveBeenCalledTimes(1);
+      expect(fallback.remId).toBe('daily_doc');
+      expect(fallback.date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    });
+
+    it('passes a local-noon Date to getDailyDoc for an explicit YYYY-MM-DD date and rejects invalid dates', async () => {
+      const specificDoc = plugin.addTestRem('daily_doc', 'January 15th, 2026');
+      const dailyItem = plugin.addTestRem('daily_item_1', 'Focus item');
+      await dailyItem.setParent(specificDoc);
+
+      const result = await adapter.getDailyDoc({
+        date: '2026-01-15',
+        contentMode: 'structured',
+        depth: 1,
+        view: 'standard',
+      });
+      expect(result.date).toBe('2026-01-15');
+      expect(result.remId).toBe('daily_doc');
+      expect(result.contentStructured?.[0]?.title).toBe('Focus item');
+
+      const calledDate = plugin.date.getDailyDoc.mock.calls.at(-1)?.[0] as Date;
+      expect(calledDate.getFullYear()).toBe(2026);
+      expect(calledDate.getMonth()).toBe(0);
+      expect(calledDate.getDate()).toBe(15);
+      expect(calledDate.getHours()).toBe(12);
+
+      await expect(adapter.getDailyDoc({ date: '2026/01/15' })).rejects.toThrow(/YYYY-MM-DD/);
+      await expect(adapter.getDailyDoc({ date: '2026-02-30' })).rejects.toThrow(
+        /valid calendar date/
+      );
+      await expect(adapter.getDailyDoc({ date: '   ' })).rejects.toThrow(/date/i);
+    });
+
+    it('throws when getTodaysDoc returns undefined instead of silently creating a doc', async () => {
+      const getTodaysDoc = vi.fn(async () => undefined);
+      (
+        plugin.date as unknown as { getTodaysDoc?: () => Promise<MockRem | undefined> }
+      ).getTodaysDoc = getTodaysDoc;
+      try {
+        await expect(adapter.getDailyDoc()).rejects.toThrow(/Daily document not found/);
+        expect(plugin.date.getDailyDoc).not.toHaveBeenCalled();
+      } finally {
+        delete (plugin.date as unknown as { getTodaysDoc?: () => Promise<MockRem | undefined> })
+          .getTodaysDoc;
+      }
+    });
+  });
+
+  describe('createMultipleChoice tagRemIds', () => {
+    it('validates tagRemIds before creating any Rem', async () => {
+      plugin.rem.createRem.mockClear();
+      await expect(
+        adapter.createMultipleChoice({
+          question: 'Should not exist?',
+          options: [{ text: 'A' }, { text: 'B' }],
+          correctOption: 0,
+          tagRemIds: ['missing_tag_id'],
+        })
+      ).rejects.toThrow(/Tag not found: missing_tag_id/);
+      expect(plugin.rem.createRem).not.toHaveBeenCalled();
+
+      await expect(
+        adapter.createMultipleChoice({
+          question: 'Should not exist?',
+          options: [{ text: 'A' }, { text: 'B' }],
+          correctOption: 0,
+          tagRemIds: ['   '],
+        })
+      ).rejects.toThrow(/tagRemIds\[0\]/);
+      expect(plugin.rem.createRem).not.toHaveBeenCalled();
+    });
+
+    it('dedupes tagRemIds, routes via updateTags (powerups via addPowerup), and echoes tagRemIds', async () => {
+      const regularTag = plugin.addTestRem('mcq_regular_tag', 'Physics');
+      const todoPowerup = plugin.addTestPowerupRem('t', 'mcq_todo_powerup', 'Todo');
+      const updateTagsSpy = vi.spyOn(adapter, 'updateTags');
+
+      try {
+        const result = await adapter.createMultipleChoice({
+          question: 'Which force binds nucleons?',
+          options: [{ text: 'Gravity' }, { text: 'Strong nuclear' }],
+          correctOption: 'Strong nuclear',
+          tagRemIds: [regularTag._id, todoPowerup._id, ` ${regularTag._id} `],
+        });
+        expect(result.tagRemIds).toEqual(['mcq_regular_tag', 'mcq_todo_powerup']);
+        expect(updateTagsSpy).toHaveBeenCalledWith({
+          remId: result.questionRemId,
+          addTagRemIds: ['mcq_regular_tag', 'mcq_todo_powerup'],
+        });
+        const questionRem = await plugin.rem.findOne(result.questionRemId);
+        expect(questionRem).toBeDefined();
+        expect(questionRem!.getTags()).toContain('mcq_regular_tag');
+        expect(await questionRem!.hasPowerup('t')).toBe(true);
+      } finally {
+        updateTagsSpy.mockRestore();
+      }
+    });
+
+    it('rolls back created question Rem if updateTags rejects a custom powerup tag', async () => {
+      const customPowerup = plugin.addTestRem('mcq_custom_powerup', 'CustomPU');
+      customPowerup.setIsPowerupMock(true);
+      const createdIds: string[] = [];
+      const removedIds: string[] = [];
+      const originalCreateRem = plugin.rem.createRem.getMockImplementation()!;
+      plugin.rem.createRem.mockImplementation(async () => {
+        const created = await originalCreateRem();
+        createdIds.push(created._id);
+        const origRemove = created.remove.bind(created);
+        created.remove = async () => {
+          removedIds.push(created._id);
+          await origRemove();
+        };
+        return created;
+      });
+      try {
+        await expect(
+          adapter.createMultipleChoice({
+            question: 'Will roll back?',
+            options: [{ text: 'Yes' }, { text: 'No' }],
+            correctOption: 0,
+            tagRemIds: [customPowerup._id],
+          })
+        ).rejects.toThrow(/custom powerup/i);
+        expect(createdIds.length).toBeGreaterThan(0);
+        expect(removedIds).toEqual([...createdIds].reverse());
+      } finally {
+        plugin.rem.createRem.mockImplementation(originalCreateRem);
+      }
+    });
+  });
 });
