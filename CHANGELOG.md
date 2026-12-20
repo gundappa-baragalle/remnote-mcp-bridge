@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic
 Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.24.0] - 2026-12-21
+
+### Added
+
+- Add read-only `get_daily_doc` action to read today's daily document (`getTodaysDoc` when available, else
+  `getDailyDoc`) or a specific calendar date (`YYYY-MM-DD`, validated as a real calendar date; note SDK `getDailyDoc`
+  creates the document if a requested date does not yet exist). Reuses `readNote` options and returns
+  `{ date, ...readResult }`.
+- Support optional `tagRemIds` on `create_multiple_choice` to tag the question Rem atomically during creation:
+  trims/deduplicates and validates every tag Rem exists before creating any Rem, applies tags via `updateTags` so
+  built-in powerup IDs route through `addPowerup` (and custom powerups fail loudly with rollback), and echoes
+  `tagRemIds` when provided.
+- Report FIFO queue health in `get_status` (`queueDepth`, plus `inFlightAction` and `inFlightMs` when an action is
+  currently running). `get_status` remains exempt from the FIFO queue.
+
 ## [0.23.2] - 2026-12-20
 
 ### Fixed

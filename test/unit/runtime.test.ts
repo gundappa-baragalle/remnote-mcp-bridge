@@ -253,10 +253,17 @@ describe('Bridge runtime', () => {
       expect(createSpy).toHaveBeenCalledTimes(1);
       expect(updateSpy).not.toHaveBeenCalled();
 
-      // get_status bypasses the queue.
+      // get_status bypasses the queue and reports live queue health.
       dispatch('queue-status', 'get_status', {});
       await wait(30);
       expect(results.get('queue-status')?.ok).toBe(true);
+      expect(results.get('queue-status')?.result).toMatchObject({
+        queueDepth: 2,
+        inFlightAction: 'create_note',
+      });
+      expect(
+        typeof (results.get('queue-status')?.result as { inFlightMs?: unknown }).inFlightMs
+      ).toBe('number');
       expect(results.has('queue-create')).toBe(false);
 
       releaseCreate();
@@ -267,6 +274,15 @@ describe('Bridge runtime', () => {
       expect(results.get('queue-create')?.ok).toBe(true);
       expect(results.get('queue-update')?.ok).toBe(true);
       expect(order).toEqual(['create-started', 'create-finished', 'update-started']);
+
+      dispatch('queue-status-idle', 'get_status', {});
+      for (let i = 0; i < 50 && !results.has('queue-status-idle'); i++) {
+        await wait(10);
+      }
+      const idleStatus = results.get('queue-status-idle')?.result as Record<string, unknown>;
+      expect(idleStatus.queueDepth).toBe(0);
+      expect(idleStatus.inFlightAction).toBeUndefined();
+      expect(idleStatus.inFlightMs).toBeUndefined();
     } finally {
       window.removeEventListener(DEVTOOLS_RESULT_EVENT, collect);
       createSpy.mockRestore();
@@ -853,6 +869,58 @@ describe('Bridge runtime', () => {
     searchSpy.mockRestore();
   });
 
+  it('dispatches get_daily_doc payload to adapter.getDailyDoc and records read history', async () => {
+    plugin.setTestSetting(SETTING_WS_URL, 'ws://127.0.0.1:3002');
+    runtime = await initializeBridgeRuntime(plugin as unknown as never);
+    await wait(10);
+
+    const dailySpy = vi.spyOn(RemAdapter.prototype, 'getDailyDoc').mockResolvedValue({
+      date: '2026-12-21',
+      remId: 'daily-1',
+      title: 'December 21st, 2026',
+      headline: 'December 21st, 2026',
+      remType: 'dailyDocument',
+    });
+
+    window.dispatchEvent(
+      new CustomEvent(DEVTOOLS_EXECUTE_EVENT, {
+        detail: {
+          id: 'devtools-get-daily-doc',
+          action: 'get_daily_doc',
+          payload: {
+            date: '2026-12-21',
+            depth: 2,
+            contentMode: 'structured',
+            childLimit: 50,
+            maxContentLength: 5000,
+            ancestorDepth: 1,
+            view: 'full',
+            includeMediaMetadata: true,
+          },
+        },
+      })
+    );
+
+    await wait(10);
+
+    expect(dailySpy).toHaveBeenCalledWith({
+      date: '2026-12-21',
+      depth: 2,
+      contentMode: 'structured',
+      childLimit: 50,
+      maxContentLength: 5000,
+      ancestorDepth: 1,
+      view: 'full',
+      includeMediaMetadata: true,
+    });
+
+    const snapshot = runtime.getSnapshot();
+    expect(snapshot.history[0].action).toBe('read');
+    expect(snapshot.history[0].remIds).toEqual(['daily-1']);
+
+    dailySpy.mockRestore();
+  });
+
   it('dispatches create_multiple_choice payload to adapter.createMultipleChoice and records stats/history', async () => {
     plugin.setTestSetting(SETTING_WS_URL, 'ws://127.0.0.1:3002');
     runtime = await initializeBridgeRuntime(plugin as unknown as never);
@@ -864,6 +932,7 @@ describe('Bridge runtime', () => {
       optionRemIds: ['mcq-o-1', 'mcq-o-2'],
       correctOptionId: 'mcq-o-1',
       correctOptionText: '2',
+      tagRemIds: ['tag-1'],
     });
 
     window.dispatchEvent(
@@ -876,6 +945,7 @@ describe('Bridge runtime', () => {
             options: [{ text: '4' }, { text: '2', rationale: 'Smallest prime' }],
             correctOption: '2',
             parentRemId: 'parent-1',
+            tagRemIds: ['tag-1'],
             explanation: '2 is the only even prime.',
             frontCardHint: 'Think smallest prime',
           },
@@ -890,6 +960,7 @@ describe('Bridge runtime', () => {
       options: [{ text: '4' }, { text: '2', rationale: 'Smallest prime' }],
       correctOption: '2',
       parentRemId: 'parent-1',
+      tagRemIds: ['tag-1'],
       explanation: '2 is the only even prime.',
       frontCardHint: 'Think smallest prime',
     });

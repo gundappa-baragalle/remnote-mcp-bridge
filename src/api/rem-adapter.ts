@@ -79,6 +79,39 @@ export interface ReadNoteParams {
   includeMediaMetadata?: boolean;
 }
 
+export interface ReadNoteResult {
+  remId: string;
+  title: string;
+  headline: string;
+  inlineRefs?: InlineReference[];
+  parentRemId?: string;
+  parentTitle?: string;
+  ancestors?: AncestorInfo[];
+  ancestorsTruncated?: boolean;
+  aliases?: string[];
+  aliasDetails?: AliasDetail[];
+  tags?: TagInfo[];
+  remType: RemClassification;
+  cardDirection?: CardDirection;
+  frontCardHint?: string;
+  backCardHint?: string;
+  features?: ControlledRemFeatures;
+  rawText?: unknown[];
+  rawBackText?: unknown[];
+  content?: string;
+  contentStructured?: StructuredContentNode[];
+  contentProperties?: ContentProperties;
+  media?: RemMediaMetadata[];
+}
+
+export interface GetDailyDocParams extends Omit<ReadNoteParams, 'remId'> {
+  date?: string;
+}
+
+export interface GetDailyDocResult extends ReadNoteResult {
+  date: string;
+}
+
 export type MediaField = 'text' | 'backText';
 
 export interface ImageDimensions {
@@ -439,6 +472,7 @@ export interface CreateMultipleChoiceParams {
   options: MultipleChoiceOptionInput[];
   correctOption: number | string;
   parentRemId?: string;
+  tagRemIds?: string[];
   explanation?: string;
   frontCardHint?: string;
 }
@@ -449,6 +483,7 @@ export interface CreateMultipleChoiceResult {
   optionRemIds: string[];
   correctOptionId: string;
   correctOptionText: string;
+  tagRemIds?: string[];
   frontCardHint?: string;
 }
 
@@ -4181,30 +4216,7 @@ export class RemAdapter {
    * Returns metadata (title, headline, aliases, remType, cardDirection) and optionally
    * rendered markdown content of the child subtree.
    */
-  async readNote(params: ReadNoteParams): Promise<{
-    remId: string;
-    title: string;
-    headline: string;
-    inlineRefs?: InlineReference[];
-    parentRemId?: string;
-    parentTitle?: string;
-    ancestors?: AncestorInfo[];
-    ancestorsTruncated?: boolean;
-    aliases?: string[];
-    aliasDetails?: AliasDetail[];
-    tags?: TagInfo[];
-    remType: RemClassification;
-    cardDirection?: CardDirection;
-    frontCardHint?: string;
-    backCardHint?: string;
-    features?: ControlledRemFeatures;
-    rawText?: unknown[];
-    rawBackText?: unknown[];
-    content?: string;
-    contentStructured?: StructuredContentNode[];
-    contentProperties?: ContentProperties;
-    media?: RemMediaMetadata[];
-  }> {
+  async readNote(params: ReadNoteParams): Promise<ReadNoteResult> {
     const depth = params.depth ?? DEFAULT_DEPTH;
     const contentMode = this.parseContentMode(
       params.contentMode,
@@ -4312,6 +4324,71 @@ export class RemAdapter {
       ...(contentProperties ? { contentProperties } : {}),
       ...(media ? { media } : {}),
     };
+  }
+
+  /**
+   * Read today's daily document (via `getTodaysDoc` when available, else `getDailyDoc`)
+   * or a specific calendar date (`YYYY-MM-DD`, which creates the daily document in
+   * RemNote if it does not yet exist per SDK `getDailyDoc` semantics).
+   */
+  async getDailyDoc(params: GetDailyDocParams = {}): Promise<GetDailyDocResult> {
+    const formatLocalDate = (value: Date): string => {
+      const year = String(value.getFullYear()).padStart(4, '0');
+      const month = String(value.getMonth() + 1).padStart(2, '0');
+      const day = String(value.getDate()).padStart(2, '0');
+      return `${year}-${month}-${day}`;
+    };
+
+    let targetDate: Date;
+    let resolvedDate: string;
+    if (params.date === undefined) {
+      targetDate = new Date();
+      resolvedDate = formatLocalDate(targetDate);
+    } else {
+      const raw = this.requireString(params.date, 'date').trim();
+      const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+      if (!match) {
+        throw new Error(`date must be in YYYY-MM-DD format (got "${raw}")`);
+      }
+      const year = Number(match[1]);
+      const month = Number(match[2]);
+      const day = Number(match[3]);
+      // Noon local time avoids DST/UTC midnight boundary shifts.
+      const parsed = new Date(year, month - 1, day, 12, 0, 0);
+      if (
+        parsed.getFullYear() !== year ||
+        parsed.getMonth() !== month - 1 ||
+        parsed.getDate() !== day
+      ) {
+        throw new Error(`date is not a valid calendar date: "${raw}"`);
+      }
+      targetDate = parsed;
+      resolvedDate = raw;
+    }
+
+    const dateApi = this.plugin.date as unknown as {
+      getTodaysDoc?: () => Promise<PluginRem | undefined>;
+      getDailyDoc: (date: Date) => Promise<PluginRem | undefined>;
+    };
+    const dailyDoc =
+      params.date === undefined && typeof dateApi.getTodaysDoc === 'function'
+        ? await dateApi.getTodaysDoc()
+        : await dateApi.getDailyDoc(targetDate);
+    if (!dailyDoc) {
+      throw new Error(`Daily document not found for date: ${resolvedDate}`);
+    }
+
+    const readResult = await this.readNote({
+      remId: dailyDoc._id,
+      depth: params.depth,
+      contentMode: params.contentMode,
+      childLimit: params.childLimit,
+      maxContentLength: params.maxContentLength,
+      ancestorDepth: params.ancestorDepth,
+      view: params.view,
+      includeMediaMetadata: params.includeMediaMetadata,
+    });
+    return { date: resolvedDate, ...readResult };
   }
 
   async getMediaLocator(params: GetMediaLocatorParams): Promise<MediaLocatorResult> {
@@ -5606,6 +5683,27 @@ export class RemAdapter {
         ? undefined
         : requireTrimmed(params.frontCardHint, 'frontCardHint');
 
+    const tagRemIds: string[] = [];
+    if (params.tagRemIds !== undefined) {
+      if (!Array.isArray(params.tagRemIds)) {
+        throw new Error('tagRemIds must be an array of non-empty strings');
+      }
+      const seenTags = new Set<string>();
+      for (let i = 0; i < params.tagRemIds.length; i += 1) {
+        const tagRemId = requireTrimmed(params.tagRemIds[i], `tagRemIds[${i}]`);
+        if (!seenTags.has(tagRemId)) {
+          seenTags.add(tagRemId);
+          tagRemIds.push(tagRemId);
+        }
+      }
+      for (const tagRemId of tagRemIds) {
+        const tagRem = await this.plugin.rem.findOne(tagRemId);
+        if (!tagRem) {
+          throw new Error(`Tag not found: ${tagRemId}`);
+        }
+      }
+    }
+
     const parent = params.parentRemId
       ? await this.plugin.rem.findOne(this.requireNonEmptyString(params.parentRemId, 'parentRemId'))
       : undefined;
@@ -5634,6 +5732,9 @@ export class RemAdapter {
         await questionRem.setParent(parent);
       }
       await this.setRemFeatures({ remId: questionRem._id, multipleChoice: true });
+      if (tagRemIds.length > 0) {
+        await this.updateTags({ remId: questionRem._id, addTagRemIds: tagRemIds });
+      }
 
       const optionRemIds: string[] = [];
       for (let i = 0; i < reorderedOptions.length; i += 1) {
@@ -5680,6 +5781,7 @@ export class RemAdapter {
         optionRemIds,
         correctOptionId: optionRemIds[0],
         correctOptionText: reorderedOptions[0].text,
+        ...(tagRemIds.length > 0 ? { tagRemIds } : {}),
         ...(frontCardHint !== undefined ? { frontCardHint } : {}),
       };
     } catch (error) {

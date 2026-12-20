@@ -31,6 +31,8 @@ discontinued; maintained CLI code lives in `remnote-mcp-server/src/remnote-cli/`
 - `search_by_tag`
 - `read_note` (`view: "full"` additionally exposes `aliasDetails` with alias Rem IDs, `frontCardHint`/`backCardHint`,
   `features`, and raw rich text)
+- `get_daily_doc` (read today's daily document via `getTodaysDoc` when available or a validated `YYYY-MM-DD` calendar
+  date via SDK `getDailyDoc`, which creates missing dates; reuses `read_note` options and returns `{ date, ...readResult }`)
 - `get_media_locator` (capability-gated RemNote-managed image token resolution)
 - `list_children`
 - `move_note`
@@ -44,8 +46,9 @@ discontinued; maintained CLI code lives in `remnote-mcp-server/src/remnote-cli/`
 - `create_table`, `create_table_row` (Advanced Table + tagged rows with validated property values; column types are
   normalized and applied when the SDK exposes a property-type setter, otherwise `typeApplied=false` + `typeNote`)
 - `create_multiple_choice` (atomic native MCQ creation: validates before creating, places the correct option first,
-  reuses `set_rem_features` for `mc`/card items/Extra Card Detail rationales and explanation, rolls back on failure;
-  `frontCardHint` supported, `backCardHint` intentionally excluded)
+  reuses `set_rem_features` for `mc`/card items/Extra Card Detail rationales and explanation, optional `tagRemIds`
+  validated before creating and applied via `updateTags`, rolls back on failure; `frontCardHint` supported,
+  `backCardHint` intentionally excluded)
 - `get_property_values` (read-only batch tag property lookup for a property Rem ID; used by plan reorder sorting)
 - `manage_portal` (create/add/remove/read without reparenting; read works without writes)
 - `create_link_rem` (http(s) external link Rem with optional Title powerup text)
@@ -59,7 +62,7 @@ discontinued; maintained CLI code lives in `remnote-mcp-server/src/remnote-cli/`
 - `set_property`
 - `append_journal`
 - `read_table`
-- `get_status`
+- `get_status` (includes FIFO queue health: `queueDepth`, plus `inFlightAction`/`inFlightMs` when busy)
 
 Bridge actions are dispatched FIFO-serialized in the runtime (`get_status` exempt) so concurrent consumers cannot
 interleave SDK mutations. Markdown tree creation converts `/extra` child lines to Extra Card Detail powerups and
