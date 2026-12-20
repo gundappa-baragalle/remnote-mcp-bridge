@@ -6159,5 +6159,76 @@ describe('RemAdapter', () => {
         plugin.rem.createSingleRemWithMarkdown.mockImplementation(originalCreateSingle);
       }
     });
+
+    it('renders aliasId text for alias references in readTable and preserves primary targetRemId in inlineRefs', async () => {
+      const tableRem = plugin.addTestRem('alias_render_table', 'Alias Render Table');
+      const prop = new MockRem('alias_render_prop', 'Ref');
+      prop.setIsPropertyMock(true);
+      await prop.setParent(tableRem);
+
+      const target = plugin.addTestRem('alias_render_target', 'PrimaryPlanet');
+      target.setAliasesMock([['Morning Star']]);
+      const [aliasRem] = await target.getAliases();
+      // Register alias Rem in findOne store (as in real RemNote).
+      plugin.addTestRem(aliasRem._id, 'Morning Star');
+
+      const row = plugin.addTestRem('alias_render_row', 'Row 1');
+      row.setTagPropertyValueMock('alias_render_prop', [
+        '',
+        { i: 'q', _id: 'alias_render_target', aliasId: aliasRem._id, pin: false },
+        '',
+      ] as unknown as never);
+      tableRem.setTaggedRemsMock([row]);
+
+      const tableResult = await adapter.readTable({ tableRemId: 'alias_render_table' });
+      expect(tableResult.rows[0].values.alias_render_prop).toBe('[[Morning Star]]');
+
+      const note = plugin.addTestRem('alias_render_note', 'Placeholder');
+      note.text = [
+        'See ',
+        { i: 'q', _id: 'alias_render_target', aliasId: aliasRem._id, pin: false },
+      ] as unknown as never;
+      const readResult = await adapter.readNote({
+        remId: 'alias_render_note',
+        view: 'full',
+        contentMode: 'none',
+      });
+      expect(readResult.title).toBe('See [[Morning Star]]');
+      expect(readResult.inlineRefs).toEqual([
+        { text: 'Morning Star', targetRemId: 'alias_render_target', kind: 'rem' },
+      ]);
+
+      // Falls back to primary Rem title if aliasId cannot be resolved.
+      row.setTagPropertyValueMock('alias_render_prop', [
+        '',
+        { i: 'q', _id: 'alias_render_target', aliasId: 'missing_alias_id', pin: false },
+        '',
+      ] as unknown as never);
+      const fallbackResult = await adapter.readTable({ tableRemId: 'alias_render_table' });
+      expect(fallbackResult.rows[0].values.alias_render_prop).toBe('[[PrimaryPlanet]]');
+    });
+
+    it('falls back to refRem.getAliases() when findOne(aliasId) returns undefined', async () => {
+      const tableRem = plugin.addTestRem('alias_fallback_table', 'Alias Fallback Table');
+      const prop = new MockRem('alias_fallback_prop', 'Ref');
+      prop.setIsPropertyMock(true);
+      await prop.setParent(tableRem);
+
+      const target = plugin.addTestRem('alias_fallback_target', 'PrimaryPlanet');
+      target.setAliasesMock([['Evening Star']]);
+      const [aliasRem] = await target.getAliases();
+      // Intentionally do NOT register aliasRem in plugin.rems so findOne(aliasId) returns undefined.
+
+      const row = plugin.addTestRem('alias_fallback_row', 'Row 1');
+      row.setTagPropertyValueMock('alias_fallback_prop', [
+        '',
+        { i: 'q', _id: 'alias_fallback_target', aliasId: aliasRem._id, pin: false },
+        '',
+      ] as unknown as never);
+      tableRem.setTaggedRemsMock([row]);
+
+      const tableResult = await adapter.readTable({ tableRemId: 'alias_fallback_table' });
+      expect(tableResult.rows[0].values.alias_fallback_prop).toBe('[[Evening Star]]');
+    });
   });
 });

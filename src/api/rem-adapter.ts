@@ -1052,8 +1052,32 @@ export class RemAdapter {
           try {
             const refRem = await this.plugin.rem.findOne(refId);
             if (refRem) {
-              const refRender = await this.renderRichText(refRem.text, visited);
-              const refText = refRender.text || '[untitled reference]';
+              const aliasId =
+                typeof el.aliasId === 'string' && el.aliasId.length > 0 ? el.aliasId : undefined;
+              let refText = '';
+              if (aliasId && !visited.has(aliasId)) {
+                let aliasRem = await this.plugin.rem.findOne(aliasId);
+                if (
+                  !aliasRem &&
+                  'getAliases' in refRem &&
+                  typeof refRem.getAliases === 'function'
+                ) {
+                  const aliases = await refRem.getAliases();
+                  aliasRem = aliases?.find((candidate) => candidate._id === aliasId);
+                }
+                if (aliasRem) {
+                  visited.add(aliasId);
+                  try {
+                    refText = (await this.renderRichText(aliasRem.text, visited)).text;
+                  } finally {
+                    visited.delete(aliasId);
+                  }
+                }
+              }
+              if (!refText) {
+                const refRender = await this.renderRichText(refRem.text, visited);
+                refText = refRender.text || '[untitled reference]';
+              }
               parts.push(`[[${refText}]]`);
               inlineRefs.push({
                 text: refText,

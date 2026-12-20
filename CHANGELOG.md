@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic
 Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.23.2] - 2026-12-20
+
+### Fixed
+
+- Resolve `{ i: "q", _id, aliasId }` Rem references via `aliasId` in `renderRichText` (checking `findOne(aliasId)` and
+  falling back to `refRem.getAliases()`) so `read_table` (and other rendered text fields) display the alias text
+  instead of the primary Rem title, falling back to `_id`'s title when the alias cannot be resolved or is empty.
+  `inlineRefs.targetRemId` continues to point to the canonical primary `_id`.
+
 ## [0.23.1] - 2026-12-20
 
 ### Added
