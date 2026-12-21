@@ -92,6 +92,7 @@ export interface ReadNoteResult {
   aliasDetails?: AliasDetail[];
   tags?: TagInfo[];
   remType: RemClassification;
+  isTable?: boolean;
   cardDirection?: CardDirection;
   frontCardHint?: string;
   backCardHint?: string;
@@ -360,7 +361,7 @@ export interface UpdateTagsParams {
 }
 
 export type SetPropertyValue =
-  | { kind: 'text'; text: string }
+  | { kind: 'text'; text: string; literal?: boolean }
   | { kind: 'rem_reference'; remId: string; aliasId?: string }
   | { kind: 'clear' };
 
@@ -547,12 +548,19 @@ export interface ReadTableParams {
   limit?: number;
   offset?: number;
   propertyFilter?: string[];
+  schemaOnly?: boolean;
+}
+
+export interface TableColumnOption {
+  optionId: string;
+  name: string;
 }
 
 export interface TableColumn {
   propertyId: string;
   name: string;
   type: string;
+  options?: TableColumnOption[];
 }
 
 export interface TableRow {
@@ -564,6 +572,7 @@ export interface TableRow {
 export interface ReadTableResult {
   tableId: string;
   tableName: string;
+  schemaOnly?: boolean;
   columns: TableColumn[];
   rows: TableRow[];
   totalRows: number;
@@ -594,6 +603,7 @@ export interface SearchResultItem {
   aliases?: string[];
   tags?: TagInfo[];
   remType: RemClassification;
+  isTable?: boolean;
   matchedRems?: MatchedRemMetadata[];
   contextRemId?: string;
   contextTitle?: string;
@@ -2727,6 +2737,7 @@ export class RemAdapter {
     const [
       { title, detail, inlineRefs },
       remType,
+      isTable,
       cardDirection,
       aliases,
       tags,
@@ -2735,6 +2746,7 @@ export class RemAdapter {
     ] = await Promise.all([
       this.getTitleAndDetail(rem),
       this.classifyRem(rem),
+      options.view !== 'compact' ? this.getIsTableFlag(rem) : Promise.resolve(false),
       options.view !== 'compact' && rem.backText
         ? rem.getPracticeDirection().then((direction) => this.mapCardDirection(direction))
         : Promise.resolve(undefined),
@@ -2789,6 +2801,7 @@ export class RemAdapter {
       ...(options.view !== 'compact' && aliases.length > 0 ? { aliases } : {}),
       ...(options.view !== 'compact' && tags.length > 0 ? { tags } : {}),
       remType,
+      ...(isTable ? { isTable: true } : {}),
       ...(options.view !== 'compact' && cardDirection ? { cardDirection } : {}),
       ...(frontCardHint !== undefined ? { frontCardHint } : {}),
       ...(backCardHint !== undefined ? { backCardHint } : {}),
@@ -2877,17 +2890,47 @@ export class RemAdapter {
     return text.trim().replace(/\s+/g, ' ').toLowerCase();
   }
 
+  private async getIsTableFlag(rem: PluginRem): Promise<boolean> {
+    const tableCandidate = rem as unknown as { isTable?: () => Promise<unknown> };
+    return typeof tableCandidate.isTable === 'function'
+      ? Boolean(await tableCandidate.isTable())
+      : false;
+  }
+
   private async getTablePropertyChildren(rem: PluginRem): Promise<PluginRem[]> {
     const children = await rem.getChildrenRem();
-    const propertyChildren: PluginRem[] = [];
+    const flags = await this.mapWithConcurrency(children, READ_CHILD_CONCURRENCY, async (child) =>
+      child.isProperty()
+    );
+    return children.filter((_, idx) => Boolean(flags[idx]));
+  }
 
-    for (const child of children) {
-      if (await child.isProperty()) {
-        propertyChildren.push(child);
-      }
+  /**
+   * Direct O(1) property ownership check — avoids scanning thousands of sibling
+   * row children on large tables (e.g. a 4,700-row question bank) when validating
+   * known property Rem IDs.
+   */
+  private async findDirectPropertyChild(
+    parentRem: PluginRem,
+    propertyRemId: string
+  ): Promise<PluginRem | undefined> {
+    const propertyRem = await this.plugin.rem.findOne(propertyRemId);
+    if (!propertyRem) {
+      return undefined;
     }
-
-    return propertyChildren;
+    const resolvedParentId =
+      typeof propertyRem.getParentRem === 'function'
+        ? (await propertyRem.getParentRem())?._id
+        : typeof propertyRem.parent === 'string'
+          ? propertyRem.parent
+          : (propertyRem.parent as { _id?: string } | null | undefined)?._id;
+    if (resolvedParentId !== parentRem._id) {
+      return undefined;
+    }
+    if (typeof propertyRem.isProperty !== 'function' || !(await propertyRem.isProperty())) {
+      return undefined;
+    }
+    return propertyRem;
   }
 
   private async collectExactTitleCandidates(
@@ -3520,13 +3563,10 @@ export class RemAdapter {
   }
 
   private async requirePropertyChild(tagRem: PluginRem, propertyRemId: string): Promise<PluginRem> {
-    const propertyChildren = await this.getTablePropertyChildren(tagRem);
-    const propertyRem = propertyChildren.find((property) => property._id === propertyRemId);
-
+    const propertyRem = await this.findDirectPropertyChild(tagRem, propertyRemId);
     if (!propertyRem) {
       throw new Error(`Property ${propertyRemId} is not a property child of tag ${tagRem._id}`);
     }
-
     return propertyRem;
   }
 
@@ -3602,11 +3642,17 @@ export class RemAdapter {
 
     switch (valueRecord.kind) {
       case 'text': {
+        const text = this.requireString(valueRecord.text, 'value.text');
+        if (valueRecord.literal !== undefined && typeof valueRecord.literal !== 'boolean') {
+          throw new Error('value.literal must be a boolean');
+        }
         return {
           kind: 'text',
-          richText: await this.parseMarkdownWithIdReferenceTokens(
-            this.requireString(valueRecord.text, 'value.text')
-          ),
+          richText: valueRecord.literal
+            ? text.length === 0
+              ? []
+              : [text]
+            : await this.parseMarkdownWithIdReferenceTokens(text),
         };
       }
 
@@ -4238,6 +4284,7 @@ export class RemAdapter {
     const [
       { title, detail, inlineRefs },
       remType,
+      isTable,
       cardDirection,
       aliases,
       aliasDetails,
@@ -4247,6 +4294,7 @@ export class RemAdapter {
     ] = await Promise.all([
       this.getTitleAndDetail(rem),
       this.classifyRem(rem),
+      view !== 'compact' ? this.getIsTableFlag(rem) : Promise.resolve(false),
       view !== 'compact' && rem.backText
         ? rem.getPracticeDirection().then((direction) => this.mapCardDirection(direction))
         : Promise.resolve(undefined),
@@ -4313,6 +4361,7 @@ export class RemAdapter {
       ...(view === 'full' && aliasDetails.length > 0 ? { aliasDetails } : {}),
       ...(view !== 'compact' && tags.length > 0 ? { tags } : {}),
       remType,
+      ...(isTable ? { isTable: true } : {}),
       ...(view !== 'compact' && cardDirection ? { cardDirection } : {}),
       ...(frontCardHint !== undefined ? { frontCardHint } : {}),
       ...(backCardHint !== undefined ? { backCardHint } : {}),
@@ -5805,30 +5854,53 @@ export class RemAdapter {
     const tableRemId = this.requireString(params.tableRemId, 'tableRemId');
     const table = await this.plugin.rem.findOne(tableRemId);
     if (!table) throw new Error(`Table not found: ${tableRemId}`);
-    const isTable =
-      typeof (table as unknown as { isTable?: () => Promise<unknown> }).isTable === 'function'
-        ? Boolean(await table.isTable())
-        : false;
-    const properties = await this.getTablePropertyChildren(table);
-    if (!isTable && properties.length === 0) {
-      throw new Error(`Table not found: ${tableRemId}`);
+    const isTable = await this.getIsTableFlag(table);
+    const title = this.requireString(params.title, 'title');
+    const values = params.values ?? {};
+    const valueEntries = Object.entries(values);
+
+    // Validate supplied property IDs directly in O(k) via findOne + parent/isProperty
+    // instead of scanning all child Rems on large tables (e.g. thousands of rows).
+    if (valueEntries.length > 0) {
+      const checks = await this.mapWithConcurrency(
+        valueEntries,
+        READ_CHILD_CONCURRENCY,
+        async ([propertyId]) => ({
+          propertyId,
+          propertyRem: await this.findDirectPropertyChild(table, propertyId),
+        })
+      );
+      for (const check of checks) {
+        if (!check.propertyRem) {
+          throw new Error(
+            `Property ${check.propertyId} is not a property child of table ${tableRemId}`
+          );
+        }
+      }
+    } else if (!isTable) {
+      const properties = await this.getTablePropertyChildren(table);
+      if (properties.length === 0) {
+        throw new Error(`Table not found: ${tableRemId}`);
+      }
     }
+
     const parent = params.parentRemId
       ? await this.plugin.rem.findOne(this.requireNonEmptyString(params.parentRemId, 'parentRemId'))
       : undefined;
     if (params.parentRemId && !parent) {
       throw new Error(`Parent note not found: ${params.parentRemId}`);
     }
-    const title = this.requireString(params.title, 'title');
-    const values = params.values ?? {};
-    const validPropertyIds = new Set(properties.map((property) => property._id));
-    if (properties.length > 0) {
-      for (const propertyId of Object.keys(values)) {
-        if (!validPropertyIds.has(propertyId)) {
-          throw new Error(`Property ${propertyId} is not a property child of table ${tableRemId}`);
-        }
-      }
-    }
+
+    // Normalize all values concurrently before creating the row so invalid values
+    // never leave a short-lived Rem behind and multi-reference rows stay fast.
+    const normalizedEntries = await this.mapWithConcurrency(
+      valueEntries,
+      READ_CHILD_CONCURRENCY,
+      async ([propertyId, value]) => ({
+        propertyId,
+        normalized: await this.normalizeSetPropertyValue(value),
+      })
+    );
 
     const row = await this.plugin.rem.createRem();
     if (!row) throw new Error('Failed to create table row');
@@ -5837,10 +5909,9 @@ export class RemAdapter {
       if (parent) await row.setParent(parent);
       await row.addTag(tableRemId);
       const propertyIds: string[] = [];
-      for (const [propertyId, value] of Object.entries(values)) {
-        const normalized = await this.normalizeSetPropertyValue(value);
-        await row.setTagPropertyValue(propertyId, normalized.richText);
-        propertyIds.push(propertyId);
+      for (const entry of normalizedEntries) {
+        await row.setTagPropertyValue(entry.propertyId, entry.normalized.richText);
+        propertyIds.push(entry.propertyId);
       }
       return { remId: row._id, tableRemId, title, propertyIds };
     } catch (error) {
@@ -6711,32 +6782,53 @@ export class RemAdapter {
     );
 
     // Apply propertyFilter if provided (matches by property NAME)
-    let columns: TableColumn[] = [];
-    if (params.propertyFilter && params.propertyFilter.length > 0) {
-      const filterSet = new Set(params.propertyFilter.map((f) => f.toLowerCase()));
-      columns = await Promise.all(
-        propertyChildren
-          .filter((prop, idx) => filterSet.has(propertyNames[idx].toLowerCase()))
-          .map(async (prop) => {
-            const propType = await prop.getPropertyType();
-            return {
-              propertyId: prop._id,
-              name: await this.extractText(prop.text),
-              type: this.normalizePropertyTypeLabel(propType),
-            };
-          })
-      );
-    } else {
-      columns = await Promise.all(
-        propertyChildren.map(async (prop) => {
-          const propType = await prop.getPropertyType();
-          return {
-            propertyId: prop._id,
-            name: await this.extractText(prop.text),
-            type: this.normalizePropertyTypeLabel(propType),
-          };
-        })
-      );
+    const selectedProps =
+      params.propertyFilter && params.propertyFilter.length > 0
+        ? (() => {
+            const filterSet = new Set(params.propertyFilter.map((f) => f.toLowerCase()));
+            return propertyChildren.filter((_, idx) =>
+              filterSet.has(propertyNames[idx].toLowerCase())
+            );
+          })()
+        : propertyChildren;
+
+    const columns: TableColumn[] = await this.mapWithConcurrency(
+      selectedProps,
+      READ_CHILD_CONCURRENCY,
+      async (prop) => {
+        const propType = await prop.getPropertyType();
+        const col: TableColumn = {
+          propertyId: prop._id,
+          name: await this.extractText(prop.text),
+          type: this.normalizePropertyTypeLabel(propType),
+        };
+        if (params.schemaOnly) {
+          const optionChildren = await prop.getChildrenRem();
+          if (optionChildren.length > 0) {
+            col.options = await this.mapWithConcurrency(
+              optionChildren,
+              READ_CHILD_CONCURRENCY,
+              async (optionRem) => ({
+                optionId: optionRem._id,
+                name: await this.extractText(optionRem.text),
+              })
+            );
+          }
+        }
+        return col;
+      }
+    );
+
+    if (params.schemaOnly) {
+      return {
+        tableId: tableRem._id,
+        tableName: await this.extractText(tableRem.text),
+        schemaOnly: true,
+        columns,
+        rows: [],
+        totalRows: 0,
+        rowsReturned: 0,
+      };
     }
 
     // 3. Extract rows: RemNote SDK 0.0.46 only exposes `taggedRem(): Promise<RemObject[]>`

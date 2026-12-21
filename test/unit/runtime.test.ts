@@ -508,7 +508,7 @@ describe('Bridge runtime', () => {
 
     const note = plugin.addTestRem('runtime_property_note', 'Tagged note');
     const tagRem = plugin.addTestRem('runtime_property_tag', 'Runtime Tag');
-    const propertyRem = new MockRem('runtime_property_id', 'Use Context');
+    const propertyRem = plugin.addTestRem('runtime_property_id', 'Use Context');
     propertyRem.setIsPropertyMock(true);
     propertyRem.setPropertyTypeMock('text');
     await propertyRem.setParent(tagRem as never);
@@ -971,5 +971,67 @@ describe('Bridge runtime', () => {
     expect(snapshot.history[0].remIds).toEqual(['mcq-q-1']);
 
     mcqSpy.mockRestore();
+  });
+
+  it('forwards schemaOnly on read_table and literal on set_property', async () => {
+    plugin.setTestSetting(SETTING_WS_URL, 'ws://127.0.0.1:3002');
+    runtime = await initializeBridgeRuntime(plugin as unknown as never);
+    await wait(10);
+
+    const readTableSpy = vi.spyOn(RemAdapter.prototype, 'readTable').mockResolvedValue({
+      tableId: 'tbl-1',
+      tableName: 'T',
+      schemaOnly: true,
+      columns: [],
+      rows: [],
+      totalRows: 0,
+      rowsReturned: 0,
+    });
+    const setPropSpy = vi.spyOn(RemAdapter.prototype, 'setProperty').mockResolvedValue({
+      remId: 'r1',
+      tagRemId: 't1',
+      propertyRemId: 'p1',
+      valueKind: 'text',
+    });
+
+    try {
+      window.dispatchEvent(
+        new CustomEvent(DEVTOOLS_EXECUTE_EVENT, {
+          detail: {
+            id: 'devtools-read-table-schema',
+            action: 'read_table',
+            payload: { tableRemId: 'tbl-1', schemaOnly: true },
+          },
+        })
+      );
+      window.dispatchEvent(
+        new CustomEvent(DEVTOOLS_EXECUTE_EVENT, {
+          detail: {
+            id: 'devtools-set-prop-literal',
+            action: 'set_property',
+            payload: {
+              remId: 'r1',
+              tagRemId: 't1',
+              propertyRemId: 'p1',
+              value: { kind: 'text', text: '______', literal: true },
+            },
+          },
+        })
+      );
+      await wait(20);
+
+      expect(readTableSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ tableRemId: 'tbl-1', schemaOnly: true })
+      );
+      expect(setPropSpy).toHaveBeenCalledWith({
+        remId: 'r1',
+        tagRemId: 't1',
+        propertyRemId: 'p1',
+        value: { kind: 'text', text: '______', literal: true },
+      });
+    } finally {
+      readTableSpy.mockRestore();
+      setPropSpy.mockRestore();
+    }
   });
 });

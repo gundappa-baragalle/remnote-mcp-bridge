@@ -44,7 +44,8 @@ discontinued; maintained CLI code lives in `remnote-mcp-server/src/remnote-cli/`
 - `set_rem_features` (Extra Card Detail/Todo/Code/Multiple Choice powerups, quote/list-item flags, applied template,
   card-item marking for MCQ options, honest `multipleChoiceCorrectNote` when the SDK lacks a correct-answer setter)
 - `create_table`, `create_table_row` (Advanced Table + tagged rows with validated property values; column types are
-  normalized and applied when the SDK exposes a property-type setter, otherwise `typeApplied=false` + `typeNote`)
+  normalized and applied when the SDK exposes a property-type setter, otherwise `typeApplied=false` + `typeNote`;
+  supports `literal: true` on text values and O(1) property validation on large tables)
 - `create_multiple_choice` (atomic native MCQ creation: validates before creating, places the correct option first,
   reuses `set_rem_features` for `mc`/card items/Extra Card Detail rationales and explanation, optional `tagRemIds`
   validated before creating and applied via `updateTags`, rolls back on failure; `frontCardHint` supported,
@@ -59,9 +60,10 @@ discontinued; maintained CLI code lives in `remnote-mcp-server/src/remnote-cli/`
 - `insert_children`
 - `replace_children`
 - `update_tags`
-- `set_property`
+- `set_property` (supports `literal: true` on text values to bypass markdown parsing; validates property ownership in
+  O(1) via `findOne` + `parent` + `isProperty()`)
 - `append_journal`
-- `read_table`
+- `read_table` (supports `schemaOnly: true` to skip `taggedRem()` and return column `options` on large tables)
 - `get_status` (includes FIFO queue health: `queueDepth`, plus `inFlightAction`/`inFlightMs` when busy)
 
 Bridge actions are dispatched FIFO-serialized in the runtime (`get_status` exempt) so concurrent consumers cannot
