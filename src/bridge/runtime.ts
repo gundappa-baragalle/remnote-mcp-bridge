@@ -480,6 +480,7 @@ class BridgeRuntimeController implements BridgeRuntime {
           limit: payload.limit as number | undefined,
           offset: payload.offset as number | undefined,
           propertyFilter: payload.propertyFilter as string[] | undefined,
+          schemaOnly: payload.schemaOnly as boolean | undefined,
         });
         this.addHistoryEntry('read', [result.tableName], [result.tableId]);
         return result;
@@ -599,7 +600,7 @@ class BridgeRuntimeController implements BridgeRuntime {
           tagRemId: payload.tagRemId as string,
           propertyRemId: payload.propertyRemId as string,
           value: payload.value as
-            | { kind: 'text'; text: string }
+            | { kind: 'text'; text: string; literal?: boolean }
             | { kind: 'rem_reference'; remId: string; aliasId?: string }
             | { kind: 'clear' },
         });

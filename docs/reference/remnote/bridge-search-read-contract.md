@@ -109,6 +109,10 @@ contract keeps iterations safe and predictable.
 - Classification order is `dailyDocument`, then `document`, then `concept`, `descriptor`, `portal`, and `text`.
   This means a concept/card that is also marked as a document is reported as `document`; card metadata remains exposed
   separately when available.
+- Optional `isTable: true` is included on `read_note`, `search`, `search_by_tag`, and `list_children` items when
+  `view !== "compact"` and `rem.isTable()` returns `true` (omitted otherwise). Verified live on SDK 0.0.46:
+  `rem.isTable()` marks the visual table portal Rem (`remType: "portal"`), not the canonical table tag Rem
+  (`tableRemId`); use `read_table` with `schemaOnly: true` to confirm whether a tag Rem owns property columns.
 - Results may be grouped/sorted by this classification for retrieval quality.
 
 ### `cardDirection` (optional)

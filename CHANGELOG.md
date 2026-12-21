@@ -5,6 +5,25 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic
 Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.25.0] - 2026-12-21
+
+### Added
+
+- Support `literal: true` on `set_property` / `create_table_row` `{ kind: "text", text, literal? }` values to store
+  exact plain text without markdown parsing (preventing blanks like `______` from turning into italic `*__*`).
+- Support `schemaOnly: true` on `read_table` to skip `taggedRem()` completely and return column metadata (including
+  child select `options: [{ optionId, name }]` when present) even on multi-thousand-row tables.
+- Expose `isTable: true` on `read_note`, `search`, `search_by_tag`, and `list_children` when `view !== "compact"` and
+  `rem.isTable()` returns `true` (verified live on SDK 0.0.46: marks the visual table portal Rem `remType: "portal"`,
+  not the canonical table tag Rem `tableRemId`).
+
+### Changed
+
+- Validate supplied property IDs in `requirePropertyChild` and `createTableRow` via direct O(1)
+  `findOne(propertyId)` + `parent` + `isProperty()` checks (and normalize values concurrently before creating the row),
+  eliminating full sibling-child scans on multi-thousand-row tables.
+- Parallelize `isProperty()` checks inside `getTablePropertyChildren` with bounded concurrency (`READ_CHILD_CONCURRENCY`).
+
 ## [0.24.0] - 2026-12-21
 
 ### Added

@@ -3799,7 +3799,7 @@ describe('RemAdapter', () => {
   describe('setProperty', () => {
     function addTagWithProperty(tagId = 'property_tag_id', propertyId = 'property_id') {
       const tagRem = plugin.addTestRem(tagId, 'Property Tag');
-      const propertyRem = new MockRem(propertyId, 'Property');
+      const propertyRem = plugin.addTestRem(propertyId, 'Property');
       propertyRem.setIsPropertyMock(true);
       propertyRem.setPropertyTypeMock('text');
       return { tagRem, propertyRem };
@@ -6387,6 +6387,159 @@ describe('RemAdapter', () => {
       } finally {
         plugin.rem.createRem.mockImplementation(originalCreateRem);
       }
+    });
+  });
+
+  describe('0.25.0 table & bulk upgrades', () => {
+    it('stores literal: true text values without markdown emphasis parsing in setProperty and createTableRow', async () => {
+      const table = plugin.addTestRem('lit_table', 'Literal Table');
+      table.setIsTableMock(true);
+      const prop = plugin.addTestRem('lit_prop', 'Question');
+      prop.setIsPropertyMock(true);
+      await prop.setParent(table);
+
+      const created = await adapter.createTableRow({
+        tableRemId: 'lit_table',
+        title: 'Q1',
+        values: {
+          lit_prop: {
+            kind: 'text',
+            text: 'Fill ______ and *star*',
+            literal: true,
+          },
+        },
+      });
+      const row = await plugin.rem.findOne(created.remId);
+      expect(await row!.getTagPropertyValue('lit_prop')).toEqual(['Fill ______ and *star*']);
+
+      await adapter.setProperty({
+        remId: created.remId,
+        tagRemId: 'lit_table',
+        propertyRemId: 'lit_prop',
+        value: { kind: 'text', text: 'Updated ______ blank', literal: true },
+      });
+      expect(await row!.getTagPropertyValue('lit_prop')).toEqual(['Updated ______ blank']);
+
+      await adapter.setProperty({
+        remId: created.remId,
+        tagRemId: 'lit_table',
+        propertyRemId: 'lit_prop',
+        value: { kind: 'text', text: '', literal: true },
+      });
+      expect(await row!.getTagPropertyValue('lit_prop')).toEqual([]);
+    });
+
+    it('validates supplied property IDs in O(k) without scanning table children in setProperty and createTableRow', async () => {
+      const table = plugin.addTestRem('fast_table', 'Huge Table');
+      table.setIsTableMock(true);
+      const prop = plugin.addTestRem('fast_prop', 'Col');
+      prop.setIsPropertyMock(true);
+      await prop.setParent(table);
+      const getChildrenSpy = vi.spyOn(table, 'getChildrenRem');
+
+      try {
+        const created = await adapter.createTableRow({
+          tableRemId: 'fast_table',
+          title: 'Row 1',
+          values: { fast_prop: { kind: 'text', text: 'ok' } },
+        });
+        await adapter.setProperty({
+          remId: created.remId,
+          tagRemId: 'fast_table',
+          propertyRemId: 'fast_prop',
+          value: { kind: 'text', text: 'ok2' },
+        });
+        expect(getChildrenSpy).not.toHaveBeenCalled();
+
+        await expect(
+          adapter.createTableRow({
+            tableRemId: 'fast_table',
+            title: 'Bad Row',
+            values: { missing_prop: { kind: 'text', text: 'nope' } },
+          })
+        ).rejects.toThrow(/missing_prop is not a property child of table fast_table/);
+        expect(getChildrenSpy).not.toHaveBeenCalled();
+      } finally {
+        getChildrenSpy.mockRestore();
+      }
+    });
+
+    it('returns schemaOnly columns with select options and skips taggedRem()', async () => {
+      const table = plugin.addTestRem('schema_table', 'Schema Table');
+      const statusProp = new MockRem('schema_status_prop', 'Status');
+      statusProp.setIsPropertyMock(true);
+      await statusProp.setParent(table);
+      const optOpen = new MockRem('opt_open', 'Open');
+      await optOpen.setParent(statusProp);
+      const optDone = new MockRem('opt_done', 'Done');
+      await optDone.setParent(statusProp);
+
+      const noteProp = new MockRem('schema_note_prop', 'Note');
+      noteProp.setIsPropertyMock(true);
+      await noteProp.setParent(table);
+
+      const taggedSpy = vi.spyOn(table, 'taggedRem');
+
+      try {
+        const result = await adapter.readTable({
+          tableRemId: 'schema_table',
+          schemaOnly: true,
+        });
+        expect(taggedSpy).not.toHaveBeenCalled();
+        expect(result.schemaOnly).toBe(true);
+        expect(result.rows).toEqual([]);
+        expect(result.totalRows).toBe(0);
+        expect(result.rowsReturned).toBe(0);
+        expect(result.columns).toEqual([
+          {
+            propertyId: 'schema_status_prop',
+            name: 'Status',
+            type: 'text',
+            options: [
+              { optionId: 'opt_open', name: 'Open' },
+              { optionId: 'opt_done', name: 'Done' },
+            ],
+          },
+          {
+            propertyId: 'schema_note_prop',
+            name: 'Note',
+            type: 'text',
+          },
+        ]);
+      } finally {
+        taggedSpy.mockRestore();
+      }
+    });
+
+    it('exposes isTable: true on readNote and listChildren when view !== compact', async () => {
+      const parent = plugin.addTestRem('tbl_parent', 'Exam Data');
+      const tableDoc = plugin.addTestRem('tbl_real', 'pquestions');
+      tableDoc.setIsDocumentMock(true);
+      tableDoc.setIsTableMock(true);
+      await tableDoc.setParent(parent);
+
+      const portalDoc = plugin.addTestRem('tbl_fake', 'pquestions');
+      portalDoc.setIsDocumentMock(true);
+      await portalDoc.setParent(parent);
+
+      const readStd = await adapter.readNote({
+        remId: 'tbl_real',
+        view: 'standard',
+        contentMode: 'none',
+      });
+      expect(readStd.isTable).toBe(true);
+
+      const readCompact = await adapter.readNote({
+        remId: 'tbl_real',
+        view: 'compact',
+        contentMode: 'none',
+      });
+      expect(readCompact.isTable).toBeUndefined();
+
+      const listed = await adapter.listChildren({ parentRemId: 'tbl_parent', view: 'standard' });
+      const byId = new Map(listed.children.map((c) => [c.remId, c]));
+      expect(byId.get('tbl_real')?.isTable).toBe(true);
+      expect(byId.get('tbl_fake')?.isTable).toBeUndefined();
     });
   });
 });
