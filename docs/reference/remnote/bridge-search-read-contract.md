@@ -31,14 +31,15 @@ contract keeps iterations safe and predictable.
 
 ### `inlineRefs` (optional)
 
-- `inlineRefs` lists direct inline Rem references found while rendering a Rem's `title`/`headline`.
+- `inlineRefs` lists direct inline Rem references (`i: "q"`) and internal inline bullet links (`i: "m"` with a
+  non-URL `qId`) found while rendering a Rem's `title`/`headline`.
 - Each item has:
-  - `text` — rendered target text used in output.
+  - `text` — rendered target text (or inline link label for `qId` links) used in output.
   - `targetRemId` — exact target Rem ID.
   - `kind` — currently `rem`.
-- Omitted when the rendered Rem text contains no resolvable inline Rem references.
-- Markdown rendering preserves inline Rem references as `[[Target Title]]`; use `inlineRefs` when consumers need exact
-  graph traversal instead of parsing markdown.
+- Omitted when the rendered Rem text contains no resolvable inline Rem references or internal `qId` links.
+- Markdown rendering preserves `i: "q"` Rem references as `[[Target Title]]` and keeps inline `qId` link labels as-is;
+  use `inlineRefs` when consumers need exact graph traversal instead of parsing markdown.
 - In `contentStructured`, each child node exposes its own `inlineRefs` when present.
 
 ### `media` (optional, read only)

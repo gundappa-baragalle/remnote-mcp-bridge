@@ -4476,6 +4476,105 @@ describe('RemAdapter', () => {
       expect(rem.text).toEqual(input);
     });
 
+    it('should validate qId links (http URL or existing Rem ID) and reject ambiguous or broken targets', async () => {
+      const rem = plugin.addTestRem('rich_text_qid_rem', 'Old');
+      plugin.addTestRem('fn_target', 'Footnote target');
+
+      const input = [
+        { i: 'm' as const, text: '1', sup: true, qId: 'fn_target' },
+        ' ',
+        { i: 'm' as const, text: 'docs', qId: 'https://example.com/docs' },
+      ];
+      const result = await adapter.setRichText({ remId: 'rich_text_qid_rem', richText: input });
+      expect(result.elementCount).toBe(3);
+      expect(rem.text).toEqual(input);
+
+      await expect(
+        adapter.setRichText({
+          remId: 'rich_text_qid_rem',
+          richText: [{ i: 'm', text: 'x', url: 'https://example.com', qId: 'fn_target' }],
+        })
+      ).rejects.toThrow('cannot specify both url and qId');
+      await expect(
+        adapter.setRichText({
+          remId: 'rich_text_qid_rem',
+          richText: [{ i: 'm', text: 'x', qId: 'javascript:alert(1)' }],
+        })
+      ).rejects.toThrow();
+      await expect(
+        adapter.setRichText({
+          remId: 'rich_text_qid_rem',
+          richText: [{ i: 'm', text: 'x', qId: 'missing_rem_id' }],
+        })
+      ).rejects.toThrow('Reference note not found: missing_rem_id');
+      await expect(
+        adapter.setRichText({
+          remId: 'rich_text_qid_rem',
+          richText: [{ i: 'm', text: 'x', qId: '' }],
+        })
+      ).rejects.toThrow('richText[0].qId must be a non-empty string');
+    });
+
+    it('should preserve Indian Constitution Preamble superscript qId links, soft newlines, and literal brackets', async () => {
+      const preamble = plugin.addTestRem('preamble_scratch', 'Placeholder');
+      const fn1 = plugin.addTestRem(
+        'fn_1',
+        '1: Subs. by the Constitution (Forty-second Amendment) Act, 1976, sec. 2(a).'
+      );
+      const fn2 = plugin.addTestRem(
+        'fn_2',
+        '2: Subs. by the Constitution (Forty-second Amendment) Act, 1976, sec. 2(b).'
+      );
+      await fn1.setParent(preamble);
+      await fn2.setParent(preamble);
+
+      const richText = [
+        { i: 'm' as const, b: true, text: 'WE, THE PEOPLE OF INDIA' },
+        ', having solemnly resolved to constitute India into a ',
+        { i: 'm' as const, sup: true, qId: fn1._id, text: '1' },
+        { i: 'm' as const, b: true, text: '[SOVEREIGN SOCIALIST SECULAR DEMOCRATIC REPUBLIC]' },
+        ' and to secure to all its citizens:\n',
+        { i: 'm' as const, b: true, text: 'JUSTICE' },
+        ', social, economic and political;\n',
+        { i: 'm' as const, b: true, text: 'LIBERTY' },
+        ' of thought, expression, belief, faith and worship;\n',
+        { i: 'm' as const, b: true, text: 'EQUALITY' },
+        ' of status and of opportunity;\nand to promote among them all\n',
+        { i: 'm' as const, b: true, text: 'FRATERNITY' },
+        ' assuring the dignity of the individual and the ',
+        { i: 'm' as const, sup: true, qId: fn2._id, text: '2' },
+        '[unity and integrity of the Nation];\n',
+        { i: 'm' as const, b: true, text: 'IN OUR CONSTITUENT ASSEMBLY' },
+        ' this twenty-sixth day of November, 1949, do ',
+        {
+          i: 'm' as const,
+          b: true,
+          text: 'HEREBY ADOPT, ENACT AND GIVE TO OURSELVES THIS CONSTITUTION',
+        },
+        '.',
+      ];
+
+      const updated = await adapter.setRichText({ remId: preamble._id, richText });
+      const read = await adapter.readNote({
+        remId: preamble._id,
+        view: 'full',
+        contentMode: 'none',
+      });
+
+      expect(updated.title).toBe(read.title);
+      expect(read.rawText).toEqual(richText);
+      expect((read.title.match(/\n/g) ?? []).length).toBe(6);
+      expect(read.title).toContain(
+        '<sup>1</sup>**[SOVEREIGN SOCIALIST SECULAR DEMOCRATIC REPUBLIC]**'
+      );
+      expect(read.title).toContain('<sup>2</sup>[unity and integrity of the Nation];');
+      expect(read.title).not.toContain('](http');
+      expect(read.inlineRefs).toEqual([
+        { text: '1', targetRemId: fn1._id, kind: 'rem' },
+        { text: '2', targetRemId: fn2._id, kind: 'rem' },
+      ]);
+    });
+
     it('should refuse Rems holding flashcard data', async () => {
       const cloze = plugin.addTestRem('rich_text_cloze', '');
       cloze.text = ['The answer is ', { i: 'm', text: '42', cId: 'c1' }] as unknown as string[];
@@ -5112,12 +5211,15 @@ describe('RemAdapter', () => {
       expect(result.title).toBe('[**Link**](https://example.com)');
     });
 
-    it('should use inline link text as-is (qId)', async () => {
+    it('should use inline link text as-is (qId) and expose targetRemId in inlineRefs', async () => {
       const testRem = plugin.addTestRem('inline_link_test', '');
       testRem.text = [{ i: 'm', text: 'Display Text', qId: 'some_rem_id' }] as unknown as string[];
 
       const result = await adapter.readNote({ remId: 'inline_link_test' });
       expect(result.title).toBe('Display Text');
+      expect(result.inlineRefs).toEqual([
+        { text: 'Display Text', targetRemId: 'some_rem_id', kind: 'rem' },
+      ]);
     });
 
     it('should render image with title', async () => {

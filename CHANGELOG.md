@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic
 Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.25.1] - 2026-12-26
+
+### Added
+
+- Support `qId` on `set_rich_text` formatted text elements (`i: "m"`) for both `http(s)` URLs and existing target Rem
+  IDs (internal RemNote bullet links, e.g. superscript footnote links), rejecting ambiguous `url` + `qId` combinations,
+  non-`http(s)` URL schemes, empty strings, and missing target Rem IDs.
+- Surface non-URL `qId` internal bullet links in `inlineRefs` (`{ text, targetRemId, kind: "rem" }`) while keeping
+  rendered `title` text unchanged.
+
 ## [0.25.0] - 2026-12-21
 
 ### Added
