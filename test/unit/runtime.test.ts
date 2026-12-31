@@ -224,7 +224,7 @@ describe('Bridge runtime', () => {
       order.push('create-started');
       await createGate;
       order.push('create-finished');
-      return { remIds: ['queued_rem'], titles: ['Queued'] };
+      return { remIds: ['queued_rem'], titles: ['Queued'], parentRemIds: [null] };
     });
     const updateSpy = vi.spyOn(RemAdapter.prototype, 'updateNote').mockImplementation(async () => {
       order.push('update-started');

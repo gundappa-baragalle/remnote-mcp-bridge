@@ -66,7 +66,28 @@ describe('RemAdapter', () => {
 
       expect(result.remIds[0]).toBeDefined();
       expect(result.titles[0]).toBe('Test Note');
+      expect(result.rootRemId).toBe(result.remIds[0]);
+      expect(result.parentRemIds).toEqual([null]);
       expect(plugin.rem.createSingleRemWithMarkdown).toHaveBeenCalled();
+    });
+
+    it('should return rootRemId and parentRemIds for nested markdown created under a title', async () => {
+      const parent = plugin.addTestRem('note_parent_1', 'Container');
+      const result = await adapter.createNote({
+        title: 'Quiz Root',
+        parentId: parent._id,
+        content: '- Child A\n  - Grandchild A1\n- Child B',
+      });
+
+      expect(result.rootRemId).toBe(result.remIds[0]);
+      expect(result.parentRemIds).toHaveLength(result.remIds.length);
+      expect(result.parentRemIds[0]).toBe(parent._id);
+      expect(result.parentRemIds[1]).toBe(result.rootRemId);
+      const childAId = result.remIds[1];
+      const grandChildIdx = result.titles.findIndex((t) => t === 'Grandchild A1');
+      if (grandChildIdx >= 0) {
+        expect(result.parentRemIds[grandChildIdx]).toBe(childAId);
+      }
     });
 
     it('should create normalized, deduplicated Unicode aliases on the title Rem', async () => {
@@ -2562,6 +2583,54 @@ describe('RemAdapter', () => {
           frontCardHint: 42,
         } as unknown as Parameters<typeof adapter.updateNote>[0])
       ).rejects.toThrow('frontCardHint must be a string or null');
+    });
+
+    it('should preserve existing frontCardHint and backCardHint when replacing richText, title, or richTextBack without hint fields', async () => {
+      // MC / /hint card: card-hint-back lives directly on rem.text
+      const mcRem = plugin.addTestRem('mc_preserve_hint', '');
+      mcRem.text = [
+        { i: 'm', text: 'Keep this clue', 'card-hint-back': true },
+        'Old MC question',
+      ] as unknown as string[];
+      await adapter.updateNote({
+        remId: 'mc_preserve_hint',
+        richText: [{ type: 'text', value: 'Line 1\nLine 2' }],
+      });
+      expect(mcRem.text).toEqual([
+        { i: 'm', text: 'Keep this clue', 'card-hint-back': true },
+        'Line 1\nLine 2',
+      ]);
+
+      // Classic card: card-hint-back lives on backText, card-hint-front on text
+      const classicRem = plugin.addTestRem('classic_preserve_hint', '');
+      classicRem.text = [
+        'Old Q',
+        { i: 'm', text: 'Back clue', 'card-hint-front': true },
+      ] as unknown as string[];
+      classicRem.backText = [
+        { i: 'm', text: 'Front clue', 'card-hint-back': true },
+        'Old A',
+      ] as unknown as string[];
+      await adapter.updateNote({
+        remId: 'classic_preserve_hint',
+        richText: [{ type: 'text', value: 'New Q' }],
+        richTextBack: [{ type: 'text', value: 'New A' }],
+      });
+      expect(classicRem.text).toEqual([
+        'New Q',
+        { i: 'm', text: 'Back clue', 'card-hint-front': true },
+      ]);
+      expect(classicRem.backText).toEqual([
+        { i: 'm', text: 'Front clue', 'card-hint-back': true },
+        'New A',
+      ]);
+
+      // Explicit null still clears the preserved hint
+      await adapter.updateNote({
+        remId: 'mc_preserve_hint',
+        frontCardHint: null,
+      });
+      expect(mcRem.text).toEqual(['Line 1\nLine 2']);
     });
 
     it('should throw error for non-existent note', async () => {
@@ -6055,6 +6124,40 @@ describe('RemAdapter', () => {
       const questionRem = await plugin.rem.findOne(result.questionRemId);
       const children = await questionRem!.getChildrenRem();
       expect(children.map((c) => c.text[0])).toEqual(['Paris', 'Berlin', 'Rome']);
+    });
+
+    it('accepts numeric strings as 0-based indexes when no option text matches, while preferring exact text matches', async () => {
+      const byNumericString = await adapter.createMultipleChoice({
+        question: 'Pick second option',
+        options: [{ text: 'Alpha' }, { text: 'Beta' }, { text: 'Gamma' }],
+        correctOption: '1',
+      });
+      expect(byNumericString.correctOptionText).toBe('Beta');
+
+      const exactWins = await adapter.createMultipleChoice({
+        question: 'Which number is smallest?',
+        options: [{ text: '1' }, { text: '2' }, { text: '3' }],
+        correctOption: '1',
+      });
+      expect(exactWins.correctOptionText).toBe('1');
+
+      await expect(
+        adapter.createMultipleChoice({
+          question: 'Out of range numeric string?',
+          options: [{ text: 'Alpha' }, { text: 'Beta' }],
+          correctOption: '9',
+        })
+      ).rejects.toThrow('out of range');
+    });
+
+    it('preserves multi-line question text with newlines', async () => {
+      const q = 'Consider the following:\n1. First statement\n2. Second statement\nWhich is right?';
+      const result = await adapter.createMultipleChoice({
+        question: q,
+        options: [{ text: '1 only' }, { text: '2 only' }],
+        correctOption: 0,
+      });
+      expect(result.title).toContain('\n1. First statement\n2. Second statement\n');
     });
 
     it('validates all inputs before creating any Rem', async () => {
