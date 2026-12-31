@@ -4008,11 +4008,33 @@ export class RemAdapter {
   }
 
   /**
+   * Read direct parent Rem IDs after a transaction commits using plain IDs
+   * (never return PluginRem proxy objects out of plugin.app.transaction).
+   */
+  private async readParentRemIds(remIds: string[]): Promise<Array<string | null>> {
+    return this.mapWithConcurrency(remIds, READ_CHILD_CONCURRENCY, async (remId) => {
+      const rem = await this.plugin.rem.findOne(remId);
+      if (!rem) return null;
+      const rawParent = (rem as unknown as { parent?: string | { _id?: string } | null }).parent;
+      if (typeof rawParent === 'string') return rawParent || null;
+      if (rawParent && typeof rawParent === 'object' && typeof rawParent._id === 'string') {
+        return rawParent._id || null;
+      }
+      return null;
+    });
+  }
+
+  /**
    * Create a new note (Rem) in RemNote.
    * Supports both simple note creation and hierarchical markdown import
    * Supports flashcards create through RemNote markdown syntax.
    */
-  async createNote(params: CreateNoteParams): Promise<{ remIds: string[]; titles: string[] }> {
+  async createNote(params: CreateNoteParams): Promise<{
+    remIds: string[];
+    titles: string[];
+    rootRemId?: string;
+    parentRemIds: Array<string | null>;
+  }> {
     if (!this.settings.acceptWriteOperations) {
       throw new Error('Write operations are disabled in Automation Bridge settings');
     }
@@ -4065,7 +4087,7 @@ export class RemAdapter {
         }
       }
 
-      return await this.runInTransaction(async () => {
+      const { rootRemId } = await this.runInTransaction(async () => {
         const { rem: titleRem, text: titleRichText } =
           await this.createSingleRemWithPreparedMarkdown(preparedTitle!, parentId);
 
@@ -4096,8 +4118,12 @@ export class RemAdapter {
           }
         }
 
-        return { remIds, titles };
+        return { rootRemId: titleRem._id };
       });
+
+      const parentRemIds = await this.readParentRemIds(remIds);
+
+      return { remIds, titles, rootRemId, parentRemIds };
     } else if (hasContent) {
       // Scenario 2: content only
       // Normalize content to collapse consecutive blank lines
@@ -4107,7 +4133,7 @@ export class RemAdapter {
       }
 
       const preparedContent = await this.prepareMarkdownIdReferenceTokens(normalizedContent);
-      return await this.runInTransaction(async () => {
+      await this.runInTransaction(async () => {
         const createdRems = await this.createRemsFromPreparedMarkdown(preparedContent, parentId);
 
         if (!createdRems || createdRems.length === 0) {
@@ -4119,9 +4145,14 @@ export class RemAdapter {
         const results = await this.extractRemResults(createdRems);
         remIds.push(...results.remIds);
         titles.push(...results.titles);
-
-        return { remIds, titles };
       });
+
+      const parentRemIds = await this.readParentRemIds(remIds);
+      const expectedTopParent = parentId ? parentId : null;
+      const topLevelIds = remIds.filter((_, idx) => parentRemIds[idx] === expectedTopParent);
+      const rootRemId = topLevelIds.length === 1 ? topLevelIds[0] : undefined;
+
+      return { remIds, titles, ...(rootRemId ? { rootRemId } : {}), parentRemIds };
     } else {
       throw new Error('create_note requires either title or content');
     }
@@ -4805,13 +4836,23 @@ export class RemAdapter {
     // Direct card-hint edits: backCardHint lives on the front text
     // (`card-hint-front`); frontCardHint lives as `card-hint-back` on backText
     // for classic cards, inside the answer part for inline ">>" cards, or on
-    // the text itself as the creation-time `/hint` fallback.
+    // the text itself as the creation-time `/hint` / MC fallback.
+    // Preserve existing hint elements when replacing text/backText without
+    // passing the corresponding hint field explicitly.
     if (backCardHint !== undefined) {
       nextText = this.applyCardHintEdit(
         nextText ?? rem.text ?? [],
         'card-hint-front',
         backCardHint
       );
+    } else if (nextText !== undefined) {
+      const existingBackCardHint = this.getCardHintField(rem.text, 'card-hint-front');
+      if (
+        existingBackCardHint !== undefined &&
+        this.getCardHintField(nextText, 'card-hint-front') === undefined
+      ) {
+        nextText = this.setCardHint(nextText, 'card-hint-front', existingBackCardHint);
+      }
     }
     if (frontCardHint !== undefined) {
       const effectiveBack = nextBackText ?? rem.backText;
@@ -4836,6 +4877,38 @@ export class RemAdapter {
           ] as RichTextInterface;
         } else {
           nextText = this.applyCardHintEdit(effectiveText, 'card-hint-back', frontCardHint);
+        }
+      }
+    } else if (
+      nextBackText !== undefined &&
+      this.getCardHintField(nextBackText, 'card-hint-back') === undefined
+    ) {
+      const existingFrontCardHint = this.getCardHintField(rem.backText, 'card-hint-back');
+      if (existingFrontCardHint !== undefined) {
+        nextBackText = this.setCardHint(nextBackText, 'card-hint-back', existingFrontCardHint);
+      }
+    } else if (nextText !== undefined && (!rem.backText || rem.backText.length === 0)) {
+      const oldDelimiterIndex = this.getCardDelimiterIndex(rem.text);
+      const existingFrontCardHint =
+        oldDelimiterIndex >= 0 && Array.isArray(rem.text)
+          ? this.getCardHintField(
+              rem.text.slice(oldDelimiterIndex + 1) as RichTextInterface,
+              'card-hint-back'
+            )
+          : this.getCardHintField(rem.text, 'card-hint-back');
+      if (existingFrontCardHint !== undefined) {
+        const newDelimiterIndex = this.getCardDelimiterIndex(nextText);
+        if (newDelimiterIndex >= 0) {
+          const frontPart = nextText.slice(0, newDelimiterIndex + 1) as RichTextInterface;
+          const answerPart = nextText.slice(newDelimiterIndex + 1) as RichTextInterface;
+          if (this.getCardHintField(answerPart, 'card-hint-back') === undefined) {
+            nextText = [
+              ...frontPart,
+              ...this.setCardHint(answerPart, 'card-hint-back', existingFrontCardHint),
+            ] as RichTextInterface;
+          }
+        } else if (this.getCardHintField(nextText, 'card-hint-back') === undefined) {
+          nextText = this.setCardHint(nextText, 'card-hint-back', existingFrontCardHint);
         }
       }
     }
@@ -5719,12 +5792,25 @@ export class RemAdapter {
           matches.push(i);
         }
       }
-      if (matches.length !== 1) {
+      if (matches.length === 1) {
+        correctIndex = matches[0];
+      } else if (matches.length === 0 && /^\d+$/.test(target)) {
+        const parsedIndex = Number.parseInt(target, 10);
+        if (
+          !Number.isSafeInteger(parsedIndex) ||
+          parsedIndex < 0 ||
+          parsedIndex >= validatedOptions.length
+        ) {
+          throw new Error(
+            `correctOption index "${target}" is out of range (expected integer 0..${validatedOptions.length - 1})`
+          );
+        }
+        correctIndex = parsedIndex;
+      } else {
         throw new Error(
           `correctOption "${target}" must match exactly one option text (found ${matches.length})`
         );
       }
-      correctIndex = matches[0];
     } else {
       throw new Error('correctOption must be an integer option index or an exact option text');
     }
