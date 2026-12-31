@@ -181,6 +181,7 @@ export interface RawRichTextTextElement {
   h?: string | number;
   tc?: string | number;
   url?: string;
+  qId?: string;
   language?: string;
 }
 
@@ -1076,6 +1077,12 @@ export class RemAdapter {
                 : undefined;
           if (inlineUrl) {
             text = `[${text}](${inlineUrl})`;
+          } else if (typeof el.qId === 'string' && el.qId.length > 0) {
+            inlineRefs.push({
+              text: (el.text as string) || '',
+              targetRemId: el.qId,
+              kind: 'rem',
+            });
           }
 
           parts.push(text);
@@ -6026,8 +6033,10 @@ export class RemAdapter {
   /**
    * Replace a non-card Rem's text with validated raw rich-text elements
    * (multi-line plain strings and formatted text elements with bold, italic,
-   * underline, code, highlight, text colour, super/subscript, and http(s)
-   * link). Refuses Rems holding flashcard data (backText, cloze, occlusion).
+   * underline, code, highlight, text colour, super/subscript, http(s) link
+   * via `url`, and inline link via `qId` accepting an http(s) URL or an
+   * existing target Rem ID). Refuses Rems holding flashcard data (backText,
+   * cloze, occlusion).
    */
   async setRichText(params: SetRichTextParams): Promise<SetRichTextResult> {
     if (!this.settings.acceptWriteOperations) {
@@ -6059,6 +6068,7 @@ export class RemAdapter {
       'h',
       'tc',
       'url',
+      'qId',
       'language',
     ]);
     const normalized: RichTextInterface = [];
@@ -6093,11 +6103,25 @@ export class RemAdapter {
           throw new Error(`richText[${index}].${colorField} must be a string or number`);
         }
       }
+      if (record.url !== undefined && record.qId !== undefined) {
+        throw new Error(`richText[${index}] cannot specify both url and qId`);
+      }
       if (record.url !== undefined) {
         this.requireHttpUrl(
           this.requireString(record.url, `richText[${index}].url`),
           `richText[${index}].url`
         );
+      }
+      if (record.qId !== undefined) {
+        const qId = this.requireNonEmptyString(record.qId, `richText[${index}].qId`);
+        if (qId.includes(':')) {
+          this.requireHttpUrl(qId, `richText[${index}].qId`);
+        } else {
+          const target = await this.plugin.rem.findOne(qId);
+          if (!target) {
+            throw new Error(`Reference note not found: ${qId}`);
+          }
+        }
       }
       if (record.language !== undefined && typeof record.language !== 'string') {
         throw new Error(`richText[${index}].language must be a string`);
