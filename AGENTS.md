@@ -64,6 +64,9 @@ discontinued; maintained CLI code lives in `remnote-mcp-server/src/remnote-cli/`
   O(1) via `findOne` + `parent` + `isProperty()`)
 - `append_journal`
 - `read_table` (supports `schemaOnly: true` to skip `taggedRem()` and return column `options` on large tables)
+- `get_referencing_rems` (read-only inbound reference lookup via `rem.remsReferencingThis()` with dedup, deterministic
+  sorting, `offset`/`limit` paging, `tagRemId`/`parentRemId` filtering, `includeParentTagged`, parent row metadata,
+  `referenceKind`, and `aliasIds`)
 - `get_status` (includes FIFO queue health: `queueDepth`, plus `inFlightAction`/`inFlightMs` when busy)
 
 Bridge actions are dispatched FIFO-serialized in the runtime (`get_status` exempt) so concurrent consumers cannot

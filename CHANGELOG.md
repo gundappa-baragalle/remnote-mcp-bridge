@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic
 Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.27.0] - 2027-01-01
+
+### Added
+
+- Add read-only `get_referencing_rems` action backed by SDK `rem.remsReferencingThis()` (no full table scan):
+  deduplicates and sorts deterministically by Rem ID, supports `offset`/`limit` paging, `view`
+  (`compact`/`standard`/`full`), `parentRemId` and `tagRemId` filtering (`includeParentTagged` defaults to `true` so
+  property-cell references resolve to their tagged parent row), reports `matchedTagOn`, `isProperty`, `tags`,
+  `parentTags`, `aliasIds`, and `referenceKind` (`primary` | `alias` | `both` | `inline_link` | `sdk_reported`).
+
 ## [0.26.0] - 2026-12-31
 
 ### Added

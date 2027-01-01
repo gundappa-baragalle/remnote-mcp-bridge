@@ -1034,4 +1034,55 @@ describe('Bridge runtime', () => {
       setPropSpy.mockRestore();
     }
   });
+
+  it('dispatches get_referencing_rems payload fields through the runtime', async () => {
+    plugin.setTestSetting(SETTING_WS_URL, 'ws://127.0.0.1:3002');
+    runtime = await initializeBridgeRuntime(plugin as unknown as never);
+    await wait(10);
+
+    const refSpy = vi.spyOn(RemAdapter.prototype, 'getReferencingRems').mockResolvedValue({
+      remId: 'c1',
+      targetTitle: 'Inflation',
+      totalRaw: 1,
+      totalUnique: 1,
+      totalCount: 1,
+      offset: 0,
+      limit: 25,
+      hasMore: false,
+      results: [],
+    });
+
+    try {
+      window.dispatchEvent(
+        new CustomEvent(DEVTOOLS_EXECUTE_EVENT, {
+          detail: {
+            id: 'devtools-get-referencing-rems',
+            action: 'get_referencing_rems',
+            payload: {
+              remId: 'c1',
+              tagRemId: 't1',
+              parentRemId: 'p1',
+              includeParentTagged: false,
+              limit: 25,
+              offset: 5,
+              view: 'full',
+            },
+          },
+        })
+      );
+      await wait(20);
+
+      expect(refSpy).toHaveBeenCalledWith({
+        remId: 'c1',
+        tagRemId: 't1',
+        parentRemId: 'p1',
+        includeParentTagged: false,
+        limit: 25,
+        offset: 5,
+        view: 'full',
+      });
+    } finally {
+      refSpy.mockRestore();
+    }
+  });
 });
