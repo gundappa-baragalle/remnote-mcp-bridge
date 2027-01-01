@@ -392,6 +392,48 @@ export interface GetPropertyValuesResult {
   values: Array<{ remId: string; value: string }>;
 }
 
+export type ReferenceMatchKind = 'primary' | 'alias' | 'both' | 'inline_link' | 'sdk_reported';
+
+export interface GetReferencingRemsParams {
+  remId: string;
+  tagRemId?: string;
+  parentRemId?: string;
+  includeParentTagged?: boolean;
+  limit?: number;
+  offset?: number;
+  view?: ResultView;
+}
+
+export interface ReferencingRemItem {
+  remId: string;
+  title: string;
+  headline: string;
+  remType: RemClassification;
+  isProperty?: boolean;
+  parentRemId?: string;
+  parentTitle?: string;
+  tags?: TagInfo[];
+  parentTags?: TagInfo[];
+  matchedTagOn?: 'self' | 'parent';
+  aliasIds?: string[];
+  referenceKind?: ReferenceMatchKind;
+  rawText?: unknown[];
+  rawBackText?: unknown[];
+}
+
+export interface GetReferencingRemsResult {
+  remId: string;
+  targetTitle: string;
+  totalRaw: number;
+  totalUnique: number;
+  totalCount: number;
+  offset: number;
+  limit: number;
+  hasMore: boolean;
+  nextOffset?: number;
+  results: ReferencingRemItem[];
+}
+
 export interface ListChildrenParams {
   parentRemId: string;
   limit?: number;
@@ -6866,6 +6908,256 @@ export class RemAdapter {
       values.push({ remId, value });
     }
     return { propertyRemId, propertyTitle, propertyType, values };
+  }
+
+  private inspectReferenceMatch(
+    rem: PluginRem,
+    targetRemId: string
+  ): { referenceKind: ReferenceMatchKind; aliasIds: string[] } {
+    let hasPrimary = false;
+    let hasAlias = false;
+    let hasInlineLink = false;
+    const aliasIds: string[] = [];
+    const seenAliases = new Set<string>();
+
+    const scan = (richText: RichTextInterface | undefined) => {
+      if (!Array.isArray(richText)) return;
+      for (const element of richText) {
+        if (!element || typeof element !== 'object') continue;
+        const record = element as Record<string, unknown>;
+        if (record.i === 'q' && record._id === targetRemId) {
+          if (typeof record.aliasId === 'string' && record.aliasId.length > 0) {
+            hasAlias = true;
+            if (!seenAliases.has(record.aliasId)) {
+              seenAliases.add(record.aliasId);
+              aliasIds.push(record.aliasId);
+            }
+          } else {
+            hasPrimary = true;
+          }
+        } else if (record.i === 'm' && record.qId === targetRemId) {
+          hasInlineLink = true;
+        }
+      }
+    };
+
+    scan(rem.text);
+    scan(rem.backText);
+
+    if (hasPrimary && hasAlias) return { referenceKind: 'both', aliasIds };
+    if (hasAlias) return { referenceKind: 'alias', aliasIds };
+    if (hasPrimary) return { referenceKind: 'primary', aliasIds };
+    if (hasInlineLink) return { referenceKind: 'inline_link', aliasIds };
+    return { referenceKind: 'sdk_reported', aliasIds };
+  }
+
+  /**
+   * Read-only lookup of inbound references to a Rem via SDK `remsReferencingThis()`.
+   * Deduplicates and sorts deterministically by Rem ID. When `tagRemId` is set,
+   * matches Rems directly carrying that tag and (by default) property/child Rems
+   * whose direct parent row carries that tag, exposing parent metadata and
+   * `aliasId` details when present in rich text.
+   */
+  async getReferencingRems(params: GetReferencingRemsParams): Promise<GetReferencingRemsResult> {
+    const remId = this.requireNonEmptyString(params.remId, 'remId');
+    const tagRemId =
+      params.tagRemId === undefined
+        ? undefined
+        : this.requireNonEmptyString(params.tagRemId, 'tagRemId');
+    const parentRemId =
+      params.parentRemId === undefined
+        ? undefined
+        : this.requireNonEmptyString(params.parentRemId, 'parentRemId');
+    const includeParentTagged = params.includeParentTagged ?? true;
+    if (typeof includeParentTagged !== 'boolean') {
+      throw new Error('includeParentTagged must be a boolean');
+    }
+
+    const limit = params.limit ?? 50;
+    if (!Number.isInteger(limit) || limit < 1 || limit > 150) {
+      throw new Error('limit must be an integer between 1 and 150');
+    }
+    const offset = params.offset ?? 0;
+    if (!Number.isInteger(offset) || offset < 0) {
+      throw new Error('offset must be a non-negative integer');
+    }
+    const view = params.view === undefined ? 'standard' : this.parseResultView(params.view);
+
+    const targetRem = await this.plugin.rem.findOne(remId);
+    if (!targetRem) {
+      throw new Error(`Note not found: ${remId}`);
+    }
+
+    const remsReferencingThis = (
+      targetRem as unknown as { remsReferencingThis?: () => Promise<PluginRem[]> }
+    ).remsReferencingThis;
+    if (typeof remsReferencingThis !== 'function') {
+      throw new Error('RemNote SDK does not expose remsReferencingThis() for this runtime');
+    }
+
+    const [targetTitle, rawList] = await Promise.all([
+      this.extractText(targetRem.text),
+      remsReferencingThis.call(targetRem),
+    ]);
+    const safeRaw = Array.isArray(rawList) ? rawList : [];
+    const seen = new Set<string>();
+    const uniqueRems: PluginRem[] = [];
+    for (const candidate of safeRaw) {
+      if (!candidate || typeof candidate._id !== 'string' || seen.has(candidate._id)) continue;
+      seen.add(candidate._id);
+      uniqueRems.push(candidate);
+    }
+    uniqueRems.sort((a, b) => (a._id < b._id ? -1 : a._id > b._id ? 1 : 0));
+
+    const tagNameCache: TagNameCache = new Map();
+    type MatchEntry = {
+      rem: PluginRem;
+      parentRem?: PluginRem;
+      selfTags?: TagInfo[];
+      parentTags?: TagInfo[];
+      matchedTagOn?: 'self' | 'parent';
+    };
+
+    let matchedEntries: MatchEntry[];
+    if (tagRemId || parentRemId) {
+      const checked = await this.mapWithConcurrency(
+        uniqueRems,
+        READ_CHILD_CONCURRENCY,
+        async (candidate): Promise<MatchEntry | null> => {
+          let loadedParent: PluginRem | undefined;
+          let parentLoaded = false;
+          const loadParent = async (): Promise<PluginRem | undefined> => {
+            if (!parentLoaded) {
+              loadedParent = await this.getParentRem(candidate);
+              parentLoaded = true;
+            }
+            return loadedParent;
+          };
+
+          if (parentRemId) {
+            const rawParent = (
+              candidate as unknown as { parent?: string | { _id?: string } | null }
+            ).parent;
+            const syncParentId =
+              typeof rawParent === 'string'
+                ? rawParent
+                : rawParent && typeof rawParent === 'object' && typeof rawParent._id === 'string'
+                  ? rawParent._id
+                  : undefined;
+            if (syncParentId !== undefined) {
+              if (syncParentId !== parentRemId) return null;
+            } else {
+              const parent = await loadParent();
+              if (parent?._id !== parentRemId) return null;
+            }
+          }
+
+          if (!tagRemId) {
+            return { rem: candidate, ...(parentLoaded ? { parentRem: loadedParent } : {}) };
+          }
+
+          const selfTags = await this.getTags(candidate, tagNameCache);
+          if (selfTags.some((tag) => tag.tagRemId === tagRemId)) {
+            return {
+              rem: candidate,
+              selfTags,
+              matchedTagOn: 'self',
+              ...(parentLoaded ? { parentRem: loadedParent } : {}),
+            };
+          }
+
+          if (includeParentTagged) {
+            const parent = await loadParent();
+            if (parent) {
+              const parentTags = await this.getTags(parent, tagNameCache);
+              if (parentTags.some((tag) => tag.tagRemId === tagRemId)) {
+                return {
+                  rem: candidate,
+                  parentRem: parent,
+                  selfTags,
+                  parentTags,
+                  matchedTagOn: 'parent',
+                };
+              }
+            }
+          }
+
+          return null;
+        }
+      );
+      matchedEntries = checked.filter((entry): entry is MatchEntry => entry !== null);
+    } else {
+      matchedEntries = uniqueRems.map((rem) => ({ rem }));
+    }
+
+    const totalCount = matchedEntries.length;
+    const pageEntries = matchedEntries.slice(offset, offset + limit);
+    const hasMore = offset + limit < totalCount;
+    const nextOffset = hasMore ? offset + limit : undefined;
+
+    const results = await this.mapWithConcurrency(
+      pageEntries,
+      READ_CHILD_CONCURRENCY,
+      async (entry): Promise<ReferencingRemItem> => {
+        const { rem } = entry;
+        const parentRem = entry.parentRem ?? (await this.getParentRem(rem));
+        const [{ title, detail }, remType, isProp, parentTitle, tags, parentTags] =
+          await Promise.all([
+            this.getTitleAndDetail(rem),
+            this.classifyRem(rem),
+            typeof (rem as unknown as { isProperty?: () => Promise<boolean> }).isProperty ===
+            'function'
+              ? Boolean(
+                  await (rem as unknown as { isProperty: () => Promise<boolean> }).isProperty()
+                )
+              : Promise.resolve(false),
+            parentRem ? this.extractText(parentRem.text) : Promise.resolve(undefined),
+            view !== 'compact'
+              ? entry.selfTags !== undefined
+                ? Promise.resolve(entry.selfTags)
+                : this.getTags(rem, tagNameCache)
+              : Promise.resolve([]),
+            parentRem && (tagRemId !== undefined || view === 'full')
+              ? entry.parentTags !== undefined
+                ? Promise.resolve(entry.parentTags)
+                : this.getTags(parentRem, tagNameCache)
+              : Promise.resolve([]),
+          ]);
+
+        const { referenceKind, aliasIds } = this.inspectReferenceMatch(rem, remId);
+        const headline = this.formatHeadline(title, detail, remType);
+
+        return {
+          remId: rem._id,
+          title,
+          headline,
+          remType,
+          ...(isProp ? { isProperty: true } : {}),
+          ...(parentRem ? { parentRemId: parentRem._id } : {}),
+          ...(parentTitle ? { parentTitle } : {}),
+          ...(view !== 'compact' && tags.length > 0 ? { tags } : {}),
+          ...(parentTags.length > 0 ? { parentTags } : {}),
+          ...(entry.matchedTagOn ? { matchedTagOn: entry.matchedTagOn } : {}),
+          ...(aliasIds.length > 0 ? { aliasIds } : {}),
+          referenceKind,
+          ...(view === 'full' ? { rawText: (rem.text ?? []) as unknown[] } : {}),
+          ...(view === 'full' ? { rawBackText: (rem.backText ?? []) as unknown[] } : {}),
+        };
+      }
+    );
+
+    return {
+      remId,
+      targetTitle,
+      totalRaw: safeRaw.length,
+      totalUnique: uniqueRems.length,
+      totalCount,
+      offset,
+      limit,
+      hasMore,
+      ...(nextOffset !== undefined ? { nextOffset } : {}),
+      results,
+    };
   }
 
   /**

@@ -804,6 +804,24 @@ class BridgeRuntimeController implements BridgeRuntime {
         return result;
       }
 
+      case 'get_referencing_rems': {
+        const result = await this.adapter.getReferencingRems({
+          remId: payload.remId as string,
+          tagRemId: payload.tagRemId as string | undefined,
+          parentRemId: payload.parentRemId as string | undefined,
+          includeParentTagged: payload.includeParentTagged as boolean | undefined,
+          limit: payload.limit as number | undefined,
+          offset: payload.offset as number | undefined,
+          view: payload.view as 'compact' | 'standard' | 'full' | undefined,
+        });
+        this.addHistoryEntry(
+          'read',
+          [`References to ${result.targetTitle || result.remId}`],
+          [result.remId]
+        );
+        return result;
+      }
+
       case 'get_status': {
         const status = await this.adapter.getStatus();
         const inFlightAction = this.inFlightAction;

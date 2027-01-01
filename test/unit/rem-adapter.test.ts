@@ -6747,4 +6747,130 @@ describe('RemAdapter', () => {
       expect(byId.get('tbl_fake')?.isTable).toBeUndefined();
     });
   });
+
+  describe('getReferencingRems', () => {
+    it('deduplicates, sorts deterministically, classifies primary/alias/both/inline/sdk_reported, and works read-only', async () => {
+      adapter.updateSettings({ acceptWriteOperations: false });
+      const concept = plugin.addTestRem('concept_inflation', 'Inflation');
+      const rPrimary = plugin.addTestRem('ref_1', '');
+      rPrimary.text = ['See ', { i: 'q', _id: concept._id }] as unknown as string[];
+      const rAlias = plugin.addTestRem('ref_2', '');
+      rAlias.text = [
+        'Kannada ',
+        { i: 'q', _id: concept._id, aliasId: 'alias_kn' },
+      ] as unknown as string[];
+      const rBoth = plugin.addTestRem('ref_3', '');
+      rBoth.text = [
+        { i: 'q', _id: concept._id },
+        ' / ',
+        { i: 'q', _id: concept._id, aliasId: 'alias_kn' },
+      ] as unknown as string[];
+      const rInline = plugin.addTestRem('ref_4', '');
+      rInline.text = [{ i: 'm', text: 'link', qId: concept._id }] as unknown as string[];
+      const rSdk = plugin.addTestRem('ref_5', 'Metadata reference only');
+
+      // Intentionally unsorted with duplicate
+      concept.setReferencingRemsMock([rSdk, rPrimary, rPrimary, rBoth, rAlias, rInline]);
+
+      const page1 = await adapter.getReferencingRems({
+        remId: concept._id,
+        limit: 3,
+        offset: 0,
+        view: 'full',
+      });
+      expect(page1.totalRaw).toBe(6);
+      expect(page1.totalUnique).toBe(5);
+      expect(page1.totalCount).toBe(5);
+      expect(page1.hasMore).toBe(true);
+      expect(page1.nextOffset).toBe(3);
+      expect(page1.results.map((r) => r.remId)).toEqual(['ref_1', 'ref_2', 'ref_3']);
+      expect(page1.results[0].referenceKind).toBe('primary');
+      expect(page1.results[1].referenceKind).toBe('alias');
+      expect(page1.results[1].aliasIds).toEqual(['alias_kn']);
+      expect(page1.results[2].referenceKind).toBe('both');
+      expect(page1.results[2].aliasIds).toEqual(['alias_kn']);
+      expect(page1.results[0].rawText).toEqual(rPrimary.text);
+
+      const page2 = await adapter.getReferencingRems({
+        remId: concept._id,
+        limit: 3,
+        offset: 3,
+      });
+      expect(page2.hasMore).toBe(false);
+      expect(page2.nextOffset).toBeUndefined();
+      expect(page2.results.map((r) => r.remId)).toEqual(['ref_4', 'ref_5']);
+      expect(page2.results[0].referenceKind).toBe('inline_link');
+      expect(page2.results[1].referenceKind).toBe('sdk_reported');
+    });
+
+    it('filters by tagRemId resolving property-cell parent rows and supports includeParentTagged=false and parentRemId', async () => {
+      const concept = plugin.addTestRem('concept_inf2', 'Inflation');
+      const pqTag = plugin.addTestRem('tag_pquestions', 'pquestions');
+      const otherTag = plugin.addTestRem('tag_other', 'other');
+
+      const pqRow = plugin.addTestRem('pq_row_1', 'PTGS-2025-1/');
+      pqRow.setTagRemsMock([pqTag]);
+      const propCell = plugin.addTestRem('pq_cell_1', '');
+      propCell.setIsPropertyMock(true);
+      propCell.text = ['concepts'] as unknown as string[];
+      propCell.backText = [{ i: 'q', _id: concept._id }] as unknown as string[];
+      await propCell.setParent(pqRow);
+
+      const directRow = plugin.addTestRem('pq_row_direct', '');
+      directRow.setTagRemsMock([pqTag]);
+      directRow.text = ['Direct ', { i: 'q', _id: concept._id }] as unknown as string[];
+
+      const unrelated = plugin.addTestRem('other_ref', '');
+      unrelated.setTagRemsMock([otherTag]);
+      unrelated.text = ['Other ', { i: 'q', _id: concept._id }] as unknown as string[];
+
+      concept.setReferencingRemsMock([propCell, directRow, unrelated]);
+
+      const withParents = await adapter.getReferencingRems({
+        remId: concept._id,
+        tagRemId: pqTag._id,
+      });
+      expect(withParents.totalCount).toBe(2);
+      const byId = new Map(withParents.results.map((r) => [r.remId, r]));
+      expect(byId.get('pq_cell_1')).toMatchObject({
+        isProperty: true,
+        parentRemId: 'pq_row_1',
+        parentTitle: 'PTGS-2025-1/',
+        matchedTagOn: 'parent',
+        parentTags: [{ tagRemId: 'tag_pquestions', name: 'pquestions' }],
+        referenceKind: 'primary',
+      });
+      expect(byId.get('pq_row_direct')).toMatchObject({
+        matchedTagOn: 'self',
+        tags: [{ tagRemId: 'tag_pquestions', name: 'pquestions' }],
+      });
+
+      const selfOnly = await adapter.getReferencingRems({
+        remId: concept._id,
+        tagRemId: pqTag._id,
+        includeParentTagged: false,
+      });
+      expect(selfOnly.totalCount).toBe(1);
+      expect(selfOnly.results[0].remId).toBe('pq_row_direct');
+
+      const byParent = await adapter.getReferencingRems({
+        remId: concept._id,
+        parentRemId: pqRow._id,
+      });
+      expect(byParent.results.map((r) => r.remId)).toEqual(['pq_cell_1']);
+    });
+
+    it('rejects missing target Rem ID and invalid pagination parameters', async () => {
+      await expect(adapter.getReferencingRems({ remId: 'missing_concept' })).rejects.toThrow(
+        'Note not found: missing_concept'
+      );
+      plugin.addTestRem('valid_concept', 'Valid');
+      await expect(
+        adapter.getReferencingRems({ remId: 'valid_concept', limit: 0 })
+      ).rejects.toThrow('limit must be an integer between 1 and 150');
+      await expect(
+        adapter.getReferencingRems({ remId: 'valid_concept', offset: -1 })
+      ).rejects.toThrow('offset must be a non-negative integer');
+    });
+  });
 });

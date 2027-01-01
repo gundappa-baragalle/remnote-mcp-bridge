@@ -101,6 +101,7 @@ export class MockRem {
   private _aliases: MockRem[] = [];
   private aliasOwner: MockRem | null = null;
   private _taggedRems: MockRem[] = [];
+  private _referencingRems: MockRem[] = [];
   private _tagRems: MockRem[] = [];
   private _isPowerupProperty = false;
   private _isPowerupPropertyListItem = false;
@@ -175,6 +176,14 @@ export class MockRem {
 
   async taggedRem(): Promise<MockRem[]> {
     return this._taggedRems;
+  }
+
+  setReferencingRemsMock(referencingRems: MockRem[]): void {
+    this._referencingRems = referencingRems;
+  }
+
+  async remsReferencingThis(): Promise<MockRem[]> {
+    return this._referencingRems;
   }
 
   setTagRemsMock(tagRems: MockRem[]): void {
